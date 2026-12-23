@@ -8,7 +8,7 @@ subprojects {
     apply(plugin = "com.android.library")
     apply(plugin = "maven-publish")
     group = "com.github.nuitsjp.muse-gadget-android"
-    version = providers.gradleProperty("releaseVersion").getOrElse("0.1.0-SNAPSHOT")
+    version = providers.gradleProperty("releaseVersion").getOrElse("0.2.0-SNAPSHOT")
 
     val noticeDir = layout.buildDirectory.dir("generated/notices").get().asFile
     val notices = tasks.register<Sync>("prepareNotices") {

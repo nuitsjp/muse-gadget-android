@@ -47,6 +47,6 @@ runner, resampler and unmodified `hey_muse.pte`. See
 
 ## Maven dependencies
 
-Kotlin standard library, kotlinx.coroutines, OkHttp and Okio (Apache-2.0)
+Kotlin standard library, kotlinx.coroutines, Gson, OkHttp and Okio (Apache-2.0)
 and Bouncy Castle Provider (Bouncy Castle licence) are resolved by Gradle.
 They are not bundled into the three AARs.
