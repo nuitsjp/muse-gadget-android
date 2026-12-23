@@ -14,9 +14,9 @@ REVIEWED = REPO_ROOT / "upstream" / "contracts.txt"
 FEATURES = [
     ("ble_framing ble_server ble_setup pair pairing", "BleFraming PairingSession BleSetupController AndroidBlePairingServer", "verify_pairing_v5 bleFramingChunksAndReassembles"),
     ("identity config", "GadgetIdentity GadgetStateStore", "newPairingKeepsItsIdentityAcrossSaveAndRefresh"),
-    ("muse_api server_hosts tls network", "MuseApi ServerHosts WakeGate", "verify_vm_select wakeHasGlobalFloorAndSeparateVmHolds"),
+    ("muse_api server_hosts tls network", "MuseApi ServerHosts WakeGate ApiReachability validateAppId", "verify_vm_select verify_linux wakeHasGlobalFloorAndSeparateVmHolds onlySuccessfulHttpTunnelsCountAndNoHeadersCarryDeviceTokens"),
     ("noise", "NoiseTransport NoiseEnvelope NoiseFraming NoiseXX", "verify_noise_envelope verify_noise_xx"),
-    ("link_client streaming", "LinkSession DuplexNoiseStream", "verify_link timedOutOrCancelledRequestResetsOnlyItsStream"),
+    ("link_client streaming", "LinkSession DuplexNoiseStream readNdjson HttpStatusException", "verify_link badOrderAndStatusFailOnlyTheirOwnStream timedOutOrCancelledRequestResetsOnlyItsStream"),
     ("service cli doctor", "RotationGate AuthRejectionGate", "rotationJournalTracksOnlyUncertainAttemptsAndRefusalStopsRetries"),
     ("device_guide commands executor", "Command CommandDispatcher DeviceDescription", "registrationBudgetControlsExecutionAndIncludesGrace"),
     ("error_report", "CrashReports", "crashIsRedactedAndClearsOnlyAfterSuccessfulSend"),

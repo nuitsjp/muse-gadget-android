@@ -282,7 +282,7 @@ def verify_ble_framing(kt: KotlinHelper) -> None:
     print("PASS: BLE 3-byte chunk framing (Kotlin<->Python)")
 
 
-def verify_pairing_v5(kt: KotlinHelper, sdk_dir: Path, *, wifi: bool) -> None:
+def verify_pairing_v5(kt: KotlinHelper, sdk_dir: Path, *, mode: str) -> None:
     from musegadget.pairing import (
         b64url_decode,
         b64url_encode,
@@ -390,21 +390,24 @@ def verify_pairing_v5(kt: KotlinHelper, sdk_dir: Path, *, wifi: bool) -> None:
     assert conf_obj["sdk_token"] == sdk_token
     provision = {"action": "provision_v2", "token_type": "device", "access_token": "synthetic-access",
                  "refresh_token": "synthetic-refresh"}
-    if wifi:
+    if mode != "TOKENS_ONLY":
         provision.update(ssid="test network", password="synthetic", auth="psk")
     sealed = AESGCM(m2d_key).encrypt(record_nonce(0, 1), json.dumps(provision).encode(), record_aad(sid_b64, 0, 1))
-    response = kt.call("provision", {"action": "pairing_encrypted", "session_id": sid_b64, "counter": "1",
-                                     "ciphertext": b64url_encode(sealed[:-16]), "tag": b64url_encode(sealed[-16:])})
-    assert response["saved"] and response["wifi"] == "optional" and response["tokenOnly"] != wifi
-    assert response["connects"] == response["checks"] == int(wifi)
+    envelope = {"action": "pairing_encrypted", "session_id": sid_b64, "counter": "1",
+                "ciphertext": b64url_encode(sealed[:-16]), "tag": b64url_encode(sealed[-16:])}
+    response = kt.call("provision", {"envelope": envelope, "mode": mode})
+    token_only = mode == "TOKENS_ONLY"
+    assert response["saved"] and response["wifi"] == ("optional" if token_only else "")
+    assert response["tokenOnly"] == token_only and response["checks"] == int(not token_only)
+    assert response["connects"] == int(mode == "CONFIGURE_WIFI")
     statuses = []
     for i, env in enumerate(response["statuses"], start=1):
         ct = b64url_decode(env["ciphertext"]) + b64url_decode(env["tag"])
         status = json.loads(AESGCM(d2m_key).decrypt(record_nonce(1, i), ct, record_aad(sid_b64, 1, i)))
         assert "sdk_token" not in status
         statuses.append(status["status"])
-    assert statuses == (["wifi_connecting", "wifi_connected", "auth_ok"] if wifi else ["auth_ok"])
-    print(f"PASS: Pairing v5 official vector, live handshake and encrypted provisioning (wifi={wifi})")
+    assert statuses == (["wifi_connecting", "wifi_connected", "auth_ok"] if not token_only else ["auth_ok"])
+    print(f"PASS: Pairing v5 official vector, live handshake and encrypted provisioning ({mode})")
 
 
 def verify_vm_select(kt: KotlinHelper, sdk_dir: Path) -> None:
@@ -598,6 +601,7 @@ def verify_turns(kt: KotlinHelper) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--commit", default=None, help="Override upstream SDK commit to verify against")
+    ap.add_argument("--linux-reference", type=Path, help="Output of linux_reference.py for this commit")
     args = ap.parse_args()
 
     sdk_dir, target_commit = ensure_sdk(args.commit)
@@ -611,9 +615,11 @@ def main() -> None:
         verify_noise_framing(kt)
         verify_noise_envelope(kt)
         verify_ble_framing(kt)
-        for wifi in (False, True):
-            verify_pairing_v5(kt, sdk_dir, wifi=wifi)
+        for mode in ("CURRENT_CONNECTION", "CONFIGURE_WIFI", "TOKENS_ONLY"):
+            verify_pairing_v5(kt, sdk_dir, mode=mode)
         verify_vm_select(kt, sdk_dir)
+        from linux_reference import verify_linux
+        verify_linux(kt, target_commit, args.linux_reference)
         verify_extra(kt, sdk_dir)
         verify_reply(kt, sdk_dir)
         verify_turns(kt)

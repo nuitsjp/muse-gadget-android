@@ -58,6 +58,7 @@ data class SavedPairing(
     val nodeId: String,
     val preferredVmId: String = "",
     val pairingId: String = UUID.randomUUID().toString(),
+    val vmVerifiedAtSetup: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("access_token", accessToken)
@@ -72,6 +73,7 @@ data class SavedPairing(
         put("node_id", nodeId)
         if (preferredVmId.isNotEmpty()) put("preferred_vm_id", preferredVmId)
         put("pairing_id", pairingId)
+        put("vm_verified_at_setup", vmVerifiedAtSetup)
     }
 
     companion object {
@@ -94,6 +96,7 @@ data class SavedPairing(
                 sdkTokenHint = obj.optString("sdk_token_hint", "none"),
                 nodeId = nodeId,
                 preferredVmId = obj.optString("preferred_vm_id", ""),
+                vmVerifiedAtSetup = obj.opt("vm_verified_at_setup") == true,
                 pairingId = obj.string("pairing_id")?.takeIf { it.isNotBlank() } ?: return null,
             )
         }

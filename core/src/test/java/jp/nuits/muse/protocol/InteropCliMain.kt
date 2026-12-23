@@ -146,6 +146,25 @@ private class Interop {
                 val gen = pairing.handleClientFinished(JSONObject(pairing.decrypt(p)))
                 result("confirmed" to pairing.encryptStatus("pairing_confirmed", gen))
             }
+            "linux_service" -> kotlinx.coroutines.runBlocking {
+                var current = 0L
+                val gate = WakeGate({ current }, { 0.0 })
+                val apps = p.getJSONArray("apps")
+                val values = (0 until apps.length()).map { index ->
+                    runCatching { validateAppId(apps.getString(index)) }.getOrNull() ?: JSONObject.NULL
+                }
+                val attempts = p.getJSONArray("attempts")
+                val sent = mutableListOf<Int>()
+                for (i in 0 until attempts.length()) {
+                    val row = attempts.getJSONArray(i)
+                    current = row.getLong(0) * 1000
+                    gate.request(row.getString(1), row.getString(2)) {
+                        sent.add(i)
+                        WakeVmAnswer(row.getInt(3), (row.opt(4) as? Number)?.toDouble())
+                    }
+                }
+                result("apps" to values, "sent" to sent)
+            }
             "vm_select_check" -> {
                 val rows = p.getJSONArray("vms")
                 val vms = List(rows.length()) {

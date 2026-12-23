@@ -16,8 +16,6 @@ import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -36,8 +34,8 @@ import jp.nuits.muse.protocol.PairingSession
 import jp.nuits.muse.protocol.ProvisionFailedException
 import jp.nuits.muse.protocol.SavedPairing
 import jp.nuits.muse.protocol.ServerHosts
-import java.net.InetSocketAddress
-import java.net.Socket
+import jp.nuits.muse.protocol.ApiReachability
+import jp.nuits.muse.protocol.ProvisioningMode
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -77,13 +75,7 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
         return ok
     }
 
-    override fun cachedOnline(): Boolean {
-        if (onlineCached) return true
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    override fun cachedOnline(): Boolean = onlineCached
 
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
@@ -98,16 +90,7 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
         }
     }
 
-    private fun checkTcpReachable(): Boolean {
-        return try {
-            Socket().use { sock ->
-                sock.connect(InetSocketAddress("api.muse.ai", 443), 4000)
-                true
-            }
-        } catch (_: Exception) {
-            false
-        }
-    }
+    private fun checkTcpReachable(): Boolean = ApiReachability.isOnline()
 }
 
 @SuppressLint("MissingPermission")
@@ -116,6 +99,7 @@ class AndroidBlePairingServer(
     private val store: GadgetStateStore,
     private val version: String = MuseApi.APP_VERSION,
     private val wifiSetup: WifiSetup? = null,
+    private val mode: ProvisioningMode = ProvisioningMode.CURRENT_CONNECTION,
     private val onStatusUpdate: (String) -> Unit,
     private val onProvisionCommitted: () -> Unit = {},
     private val onPairedSuccess: (SavedPairing) -> Unit,
@@ -254,6 +238,7 @@ class AndroidBlePairingServer(
             transport = this,
             network = setupNet,
             wifiSetup = wifiSetup,
+            mode = mode,
             onStatusLog = onStatusUpdate,
             provision = { creds, commit -> verifyAndSaveProvision(creds, commit, identity.setupNodeId, sdkToken) },
             onComplete = {
@@ -445,6 +430,7 @@ class AndroidBlePairingServer(
             sdkTokenHint = GadgetStateStore.sdkTokenHint(sdkToken),
             nodeId = setupNodeId,
             preferredVmId = creds.preferredVmId,
+            vmVerifiedAtSetup = !creds.tokenOnly,
         )
         val ok = commit {
             try {

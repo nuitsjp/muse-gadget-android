@@ -112,6 +112,16 @@ def verify_link(kt):
                             assert path == "/voice/end-call"
                             result = video.end(json.loads(req.body))
                         response(sid, json.dumps({"ok": True, "result": result}).encode())
+                    elif path == "/bad/early":
+                        chunk(sid, b"orphan", True)
+                    elif path == "/bad/duplicate":
+                        response(sid, end=False)
+                        response(sid)
+                    elif path == "/bad/status":
+                        response(sid, status=600)
+                    elif path == "/half-close":
+                        uploaded = bytearray()
+                        ended = False
                     elif path == "/test/ice-state":
                         response(sid, status=200 if video.checking.is_set() else 202)
                     elif path in ("/timeout", "/cancelled"):
@@ -136,6 +146,15 @@ def verify_link(kt):
                 elif frame.kind == "reset" and sid in (paths.get("/timeout"), paths.get("/cancelled")):
                     assert frame.value.code == ResetCode.CANCELLED
                     resets.append(sid)
+                elif frame.kind == "body_chunk" and sid == paths.get("/half-close"):
+                    assert not ended
+                    uploaded.extend(frame.value.data)
+                    if frame.value.end_body:
+                        assert uploaded == b"one"
+                        ended = True
+                        response(sid, b"after upload")
+                elif frame.kind == "reset" and sid == paths.get("/half-close"):
+                    raise AssertionError("fully closed stream must not send a reset")
                 elif frame.kind == "body_chunk" and sid in chat.uploads:
                     chat.upload(sid, frame.value)
                 elif frame.kind == "body_chunk" and sid == paths.get("/chat/subscribe"):
@@ -205,5 +224,6 @@ def verify_link(kt):
     print("PASS: chat EOF distinguishes widget-only, commentary-only and unfinished replies from completed or visible answers")
     print("PASS: main chat, 404 creation, concurrent history, empty/failed/stale replies, chunked WAV/image uploads and TTS fallback")
     print("PASS: RTC hangup/cancel/BYE/silence timer/ICE cancellation closed media and acknowledged five end-call requests")
+    print("PASS: buffered and duplex head validation, retry after cancelled EOF, half-close and response drain")
     print("PASS: timeout/cancel stream resets and unpair preceding a malformed control frame")
     print("PASS: Link registration, crash, guide, commands, sound, chat subscription/history and TTS over Noise")

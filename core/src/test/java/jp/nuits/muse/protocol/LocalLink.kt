@@ -40,6 +40,7 @@ internal fun exerciseLink(port: Int): JSONObject = runBlocking {
             val reply = link.chat("Hello", "thread", voice = true).single()
             val audio = ByteArrayOutputStream()
             link.streamTts(reply.messageId) { audio.write(it) }
+            link.exerciseStreamBoundaries()
             link.exerciseAvatar(dir)
             link.exerciseChat()
             link.exerciseVideo()
@@ -59,4 +60,30 @@ internal fun exerciseLink(port: Int): JSONObject = runBlocking {
         client.connectionPool.evictAll()
         dir.deleteRecursively()
     }
+}
+
+private suspend fun LinkSession.exerciseStreamBoundaries() {
+    for (error in listOf("early", "duplicate", "status")) {
+        check(runCatching { request("GET", "/bad/$error") }.exceptionOrNull() is java.io.IOException)
+        val stream = openStreamRequest("GET", "/bad/$error")
+        try {
+            check(runCatching {
+                stream.waitResponse()
+                while (stream.readChunk() != null) { }
+            }.exceptionOrNull() is java.io.IOException)
+        } finally { stream.close() }
+    }
+    val stream = openStreamRequest("POST", "/half-close")
+    stream.sendBody("one".encodeToByteArray())
+    val blocked = runCatching {
+        stream.sendBody("cancelled".encodeToByteArray(), endBody = true) { throw CancellationException("not published") }
+    }
+    check(blocked.exceptionOrNull() is CancellationException)
+    stream.halfClose()
+    stream.halfClose()
+    check(runCatching { stream.sendBody(byteArrayOf(2)) }.isFailure)
+    check(stream.waitResponse() == 200)
+    check(stream.readChunk()!!.decodeToString() == "after upload" && stream.readChunk() == null)
+    stream.close()
+    stream.close()
 }
