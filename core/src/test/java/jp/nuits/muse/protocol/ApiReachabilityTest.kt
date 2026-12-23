@@ -42,6 +42,28 @@ class ApiReachabilityTest {
         }
     }
 
+    @Test fun lateSetupCannotOverwriteANewerPairingOrUndoUnpair() {
+        val dir = Files.createTempDirectory("pair-commit").toFile()
+        try {
+            val store = GadgetStateStore(dir)
+            val first = SavedPairing("synthetic", "refresh", "device", "", "", "", "", 0, "none", "gadget-123abc")
+            val second = first.copy(pairingId = "other")
+            val initial = store.preparePairing(force = false).third
+            assertTrue(store.commitPairing(initial, first))
+            assertFalse(store.commitPairing(initial, second))
+            assertEquals(first, store.loadPairing())
+            val previous = store.preparePairing(force = true).third
+            store.saveNewPairing(second)
+            assertFalse(store.commitPairing(previous, first))
+            assertEquals(second, store.loadPairing())
+            store.unpair()
+            assertFalse(store.commitPairing(previous, first))
+            assertNull(store.loadPairing())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun unreadableRegistrationAllowsSetupWithoutDeletingIt() {
         val dir = Files.createTempDirectory("old-pair").toFile()
         try {

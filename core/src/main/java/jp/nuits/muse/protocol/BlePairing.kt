@@ -849,7 +849,7 @@ class BleSetupController(
                         false
                     }
                     if (!joined || !runCatching { network.isOnlineNow() }.getOrDefault(false)) {
-                        pairing.extendProvisioning(gen)
+                        if (!pairing.extendProvisioning(gen)) return@Thread
                         if (joined) network.failureDetail()?.let(onStatusLog)
                         sendStatus("wifi_failed", gen)
                         return@Thread
@@ -861,6 +861,7 @@ class BleSetupController(
                 try {
                     provision(creds, commitFn)
                 } catch (err: ProvisionFailedException) {
+                    if (!pairing.extendProvisioning(gen)) return@Thread
                     onStatusLog("設定に失敗しました。${err.detail}")
                     sendStatus(err.status, gen)
                     transport.disconnect(500L)

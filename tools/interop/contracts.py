@@ -16,7 +16,7 @@ FEATURES = [
      "ble_framing ble_setup pair pairing",
      "BleFraming PairingSession BleSetupController AndroidBlePairingServer ProvisioningMode AlreadyPairedException",
      "verify_pairing_v5 verify_ble_framing tokenOnlyAndCheckedPairingStayDistinctOnDisk pairingRequiresExplicitReplacementAndKeepsCredentialsUntilCommit "
-     "unreadableRegistrationAllowsSetupWithoutDeletingIt"),
+     "unreadableRegistrationAllowsSetupWithoutDeletingIt lateSetupCannotOverwriteANewerPairingOrUndoUnpair"),
     ("identity config",
      "identity config",
      "GadgetIdentity GadgetStateStore",

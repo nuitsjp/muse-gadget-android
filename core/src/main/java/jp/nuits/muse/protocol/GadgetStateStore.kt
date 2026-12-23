@@ -148,10 +148,18 @@ class GadgetStateStore(internal val dir: File) {
         HeldPairing(note.optString("node_id"), note.optLong("held_at"))
     }
 
-    internal fun preparePairing(force: Boolean): Pair<GadgetIdentity, String?> = synchronized(lock) {
-        if (!force && loadPairing() != null) throw AlreadyPairedException()
+    internal fun preparePairing(force: Boolean): Triple<GadgetIdentity, String?, String?> = synchronized(lock) {
+        val current = loadPairing()
+        if (!force && current != null) throw AlreadyPairedException()
         val token = loadSdkToken()
-        loadOrCreateIdentity() to token
+        Triple(loadOrCreateIdentity(), token, current?.pairingId)
+    }
+
+    /** A delayed VM response cannot replace a pairing made after this setup window opened. */
+    internal fun commitPairing(expectedId: String?, record: SavedPairing): Boolean = synchronized(lock) {
+        if (loadPairing()?.pairingId != expectedId) return false
+        saveNewPairing(record)
+        true
     }
 
     fun loadOrCreateIdentity(): GadgetIdentity = synchronized(lock) {

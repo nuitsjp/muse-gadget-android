@@ -227,7 +227,7 @@ class AndroidBlePairingServer(
     }
 
     private fun startServer(timeoutSeconds: Int, force: Boolean): GadgetIdentity {
-        val (identity, sdkToken) = store.preparePairing(force)
+        val (identity, sdkToken, expectedId) = store.preparePairing(force)
         val bt = adapter ?: throw IllegalStateException("Bluetoothアダプターが見つかりません")
         check(bt.isEnabled) { "Bluetooth must be enabled before pairing" }
         val adv = bt.bluetoothLeAdvertiser
@@ -255,7 +255,7 @@ class AndroidBlePairingServer(
             wifiSetup = wifiSetup,
             mode = mode,
             onStatusLog = onStatusUpdate,
-            provision = { creds, commit -> verifyAndSaveProvision(creds, commit, identity.setupNodeId, sdkToken) },
+            provision = { creds, commit -> verifyAndSaveProvision(creds, commit, identity.setupNodeId, sdkToken, expectedId) },
             onComplete = {
                 if (!stopped.get()) {
                     mainHandler.postDelayed(completeRunnable, 1500L)
@@ -426,6 +426,7 @@ class AndroidBlePairingServer(
         commit: ((() -> Boolean) -> Boolean),
         setupNodeId: String,
         sdkToken: String?,
+        expectedId: String?,
     ) {
         val apiUrl = creds.apiUrl.takeIf { it.startsWith("https://") } ?: ""
         val apiUrlV2 = creds.apiUrlV2.takeIf { it.startsWith("https://") } ?: ""
@@ -450,16 +451,17 @@ class AndroidBlePairingServer(
             preferredVmId = creds.preferredVmId,
             vmVerifiedAtSetup = !creds.tokenOnly,
         )
-        val ok = commit {
-            try {
-                store.saveNewPairing(record)
+        val saved = commit {
+            val current = try {
+                store.commitPairing(expectedId, record)
             } catch (_: Exception) {
-                return@commit false
+                throw ProvisionFailedException("error_storage", "登録情報を保存できませんでした")
             }
+            if (!current) throw ProvisionFailedException("error_storage", "受付中に登録が変わったため設定を中止しました")
             committedOwnerKey = record.pairingId
             true
         }
-        if (!ok) throw ProvisionFailedException("error_storage", "登録情報を保存できませんでした")
+        if (!saved) throw ProvisionFailedException("error_storage", "ペアリングの有効期限が切れました")
         onProvisionCommitted()
     }
 
