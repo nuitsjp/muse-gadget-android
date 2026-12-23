@@ -103,6 +103,9 @@ def verify_link(kt):
                         tts = sid
                     elif path.startswith(("/api/voice/tts-stream?", "/voice/tts-stream?")):
                         chat.tts(sid, path)
+                    elif path.startswith("/test/video/"):
+                        video.prepare(path.rsplit("/", 1)[1])
+                        response(sid)
                     elif path.startswith("/voice/"):
                         if path == "/voice/calls/media-endpoint":
                             result = video.endpoint()
@@ -111,7 +114,8 @@ def verify_link(kt):
                         else:
                             assert path == "/voice/end-call"
                             result = video.end(json.loads(req.body))
-                        response(sid, json.dumps({"ok": True, "result": result}).encode())
+                        if result is not None:
+                            response(sid, json.dumps({"ok": True, "result": result}).encode())
                     elif path == "/bad/early":
                         chunk(sid, b"orphan", True)
                     elif path == "/bad/duplicate":
@@ -127,7 +131,7 @@ def verify_link(kt):
                     elif path in ("/timeout", "/cancelled"):
                         assert req.verb == "GET"
                     elif path == "/unpair":
-                        assert len(video.ended) == 5
+                        assert len(video.ended) == 14 and len(video.checked) == 16
                         assert not chat.uploads and chat.attachments == ["file", "file", "image", "image"]
                         assert resets == [paths["/timeout"], paths["/cancelled"]]
                         response(sid)
@@ -214,7 +218,7 @@ def verify_link(kt):
                     raise completed.exception()
                 raise
             completed.result(timeout=5)
-            assert len(video.ended) == 5
+            assert len(video.ended) == 14 and len(video.checked) == 16
             assert actual == {"reply": "答え", "tts": "MP3"}, actual
         finally:
             server.shutdown()
@@ -223,7 +227,7 @@ def verify_link(kt):
     print("PASS: sound.play transfers and typed errors, no second download while preparing or playing")
     print("PASS: chat EOF distinguishes widget-only, commentary-only and unfinished replies from completed or visible answers")
     print("PASS: main chat, 404 creation, concurrent history, empty/failed/stale replies, chunked WAV/image uploads and TTS fallback")
-    print("PASS: RTC hangup/cancel/BYE/silence timer/ICE cancellation closed media and acknowledged five end-call requests")
+    print("PASS: 16 RTC cases: JOIN identity, admission, ICE race, Opus/SRTP, H.264 failure, RTCP-only loss and cleanup")
     print("PASS: buffered and duplex head validation, retry after cancelled EOF, half-close and response drain")
     print("PASS: timeout/cancel stream resets and unpair preceding a malformed control frame")
     print("PASS: Link registration, crash, guide, commands, sound, chat subscription/history and TTS over Noise")

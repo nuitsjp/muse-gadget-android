@@ -124,7 +124,7 @@ internal class CallAdmission(
                 timeoutMs = timeout,
             )
             val ack = if (status in 200..299) {
-                runCatching { JSONObject(bytes.decodeToString(throwOnInvalidSequence = true)) }.getOrNull()
+                runCatching { strictObject(bytes.decodeToString(throwOnInvalidSequence = true)) }.getOrNull()
             } else null
             if (ack?.opt("ok") != true || ack.optJSONObject("result")?.opt("ok") != true) {
                 throw IOException("End-call was not acknowledged")

@@ -10,6 +10,8 @@ from unittest.mock import patch
 async def reference(commit):
     from musegadget import config, link_client, muse_api, service
 
+    from video_peer import verify_official_video
+    video_cases = await verify_official_video()
     apps = ["hatch-web", "1", "00123", "0", "-1", "+1", "１２", "1 ", "hatch", "9223372036854775807",
             "9223372036854775808", "00000000000000000001"]
     normalized = []
@@ -44,7 +46,7 @@ async def reference(commit):
             sut._start_wake({"vm_id": vm}, {"owner": owner, "access_token": "synthetic"}, "https://unused.invalid")
             if sut._wake_task is not None:
                 await sut._wake_task
-    return {"commit": commit, "input": {"apps": apps, "attempts": attempts},
+    return {"commit": commit, "video": video_cases, "input": {"apps": apps, "attempts": attempts},
             "expected": {"apps": normalized, "sent": sent}}
 
 
@@ -57,6 +59,8 @@ def verify_linux(kt, commit, path):
     else:
         print("SKIP: Linux service comparison needs Linux or --linux-reference")
         return
+    assert len(ref["video"]) == 13
+    print("PASS: Linux VideoCall over loopback with system libopus (13 cases)")
     result = kt.call("linux_service", ref["input"])
     assert result == ref["expected"], (result, ref["expected"])
     print("PASS: Linux Service wake schedule across owners, 429, 503, refusals and canonical app IDs")

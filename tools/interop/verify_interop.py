@@ -109,9 +109,10 @@ class KotlinHelper:
     def __init__(self) -> None:
         cmd = [str(REPO_ROOT / "gradlew.bat")] if os.name == "nt" else ["sh", str(REPO_ROOT / "gradlew")]
         subprocess.run([*cmd, "-q", ":core:interopClasspath"], cwd=REPO_ROOT, check=True)
+        subprocess.run([sys.executable, str(REPO_ROOT / "scripts/build_opus.py"), "--host"], check=True)
         cp = (REPO_ROOT / "core/build/interop-classpath.txt").read_text(encoding="utf-8")
         self.proc = subprocess.Popen(
-            ["java", "-Dfile.encoding=UTF-8", "-cp", cp, "jp.nuits.muse.protocol.InteropCliMainKt"],
+            [str(Path(os.environ["JAVA_HOME"]) / "bin/java"), "-Dfile.encoding=UTF-8", f"-Djava.library.path={REPO_ROOT / 'downloads/opus-build-host'}", "-cp", cp, "jp.nuits.muse.protocol.InteropCliMainKt"],
             cwd=str(REPO_ROOT),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

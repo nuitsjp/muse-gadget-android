@@ -8,7 +8,7 @@ import java.io.ByteArrayOutputStream
 import java.io.IOException
 
 /** Android's JSONObject also accepts unquoted keys, comments and trailing data. */
-internal fun strictObject(text: String): JSONObject {
+fun strictObject(text: String): JSONObject {
     JsonReader(text.reader()).use { reader ->
         reader.strictness = Strictness.STRICT
         if (reader.peek() != JsonToken.BEGIN_OBJECT) throw IOException("Expected a JSON object")

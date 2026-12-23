@@ -2,6 +2,7 @@
 """Cross-compile official Xiph libopus 1.5.2 + JNI bridge for Android ARMv7 and ARM64."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import os
 import platform
@@ -114,12 +115,28 @@ def parse_mk_sources(mk_path: Path, var_names: list[str]) -> list[str]:
 
 def build(abi: str, target: str) -> None:
     build_dir = DOWNLOADS / f"opus-build-{abi}"
-    out_so = ROOT / "media-rtc" / "src" / "main" / "jniLibs" / abi / "libmuse_opus.so"
     ensure_opus_source()
-    bin_dir, sysroot = find_ndk_toolchain()
-    exe_suffix = ".exe" if os.name == "nt" else ""
-    clang = bin_dir / f"clang{exe_suffix}"
-    strip = bin_dir / f"llvm-strip{exe_suffix}"
+    if abi == "host":
+        # The loopback VM uses the same fixed-point codec and JNI entry points as Android.
+        jni = Path(os.environ["JAVA_HOME"]) / "include"
+        system, filename = {
+            "Windows": ("win32", "muse_opus.dll"),
+            "Darwin": ("darwin", "libmuse_opus.dylib"),
+            "Linux": ("linux", "libmuse_opus.so"),
+        }[platform.system()]
+        out_so = build_dir / filename
+        if out_so.is_file() and out_so.stat().st_mtime > max(
+                p.stat().st_mtime for p in (Path(__file__), JNI_SRC, OPUS_TARBALL)):
+            return
+        clang = os.environ.get("CC", "gcc" if os.name == "nt" else "cc")
+        platform_flags = [f"-I{jni}", f"-I{jni / system}"]
+    else:
+        out_so = ROOT / "media-rtc" / "src" / "main" / "jniLibs" / abi / "libmuse_opus.so"
+        bin_dir, sysroot = find_ndk_toolchain()
+        exe_suffix = ".exe" if os.name == "nt" else ""
+        clang = bin_dir / f"clang{exe_suffix}"
+        strip = bin_dir / f"llvm-strip{exe_suffix}"
+        platform_flags = ["--target=" + target, f"--sysroot={sysroot}"]
 
     celt_srcs = parse_mk_sources(OPUS_SRC / "celt_sources.mk", ["CELT_SOURCES"])
     silk_srcs = parse_mk_sources(OPUS_SRC / "silk_sources.mk", ["SILK_SOURCES", "SILK_SOURCES_FIXED"])
@@ -131,8 +148,7 @@ def build(abi: str, target: str) -> None:
     build_dir.mkdir(parents=True, exist_ok=True)
     common_flags = [
         str(clang),
-        "--target=" + target,
-        f"--sysroot={sysroot}",
+        *platform_flags,
         *(["-march=armv7-a", "-mfpu=neon", "-mfloat-abi=softfp"] if abi == "armeabi-v7a" else []),
         "-fPIC",
         "-O3",
@@ -198,8 +214,7 @@ def build(abi: str, target: str) -> None:
 
     link_cmd = [
         str(clang),
-        "--target=" + target,
-        f"--sysroot={sysroot}",
+        *platform_flags,
         "-shared",
         "-Wl,-soname,libmuse_opus.so",
         "-Wl,-z,max-page-size=16384", "-Wl,--gc-sections",
@@ -213,6 +228,9 @@ def build(abi: str, target: str) -> None:
         "-o",
         str(out_so),
     ]
+    if abi == "host":
+        subprocess.run([str(clang), "-shared", f"@{rsp}", "-lm", "-o", str(out_so)], check=True)
+        return
     r = subprocess.run(link_cmd, capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f"Link failed:\n{r.stderr}")
@@ -223,5 +241,10 @@ def build(abi: str, target: str) -> None:
 
 
 if __name__ == "__main__":
-    build("armeabi-v7a", "armv7a-linux-androideabi30")
-    build("arm64-v8a", "aarch64-linux-android30")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", action="store_true", help="Build only for local JVM interop tests")
+    if parser.parse_args().host:
+        build("host", "")
+    else:
+        build("armeabi-v7a", "armv7a-linux-androideabi30")
+        build("arm64-v8a", "aarch64-linux-android30")
