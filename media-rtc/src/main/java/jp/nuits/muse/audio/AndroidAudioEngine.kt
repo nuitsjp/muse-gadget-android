@@ -153,6 +153,7 @@ class AndroidPcm24kTrack : VoicePcmSink, java.io.Closeable {
 }
 
 class AndroidMic24kCapture : VoicePcmSource, java.io.Closeable {
+    override val realtime = true
 
     override suspend fun nextFrame(): ByteArray? = withContext(Dispatchers.IO) {
         val frame = ByteArray(RealtimeVoiceCall.FRAME_BYTES)

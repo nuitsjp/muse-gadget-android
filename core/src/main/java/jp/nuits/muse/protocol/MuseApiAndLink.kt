@@ -138,6 +138,11 @@ object MuseApi {
         return if (VM_LABEL_RE.matches(label)) label else ""
     }
 
+    fun requireVm(vms: List<MuseVmEntry>, vmId: String): MuseVmEntry {
+        require(vmId.isNotBlank())
+        return requireNotNull(vms.singleOrNull { vmSessionId(it) == vmId }) { "VM ID must match exactly one leased VM" }
+    }
+
     fun selectVm(vms: List<MuseVmEntry>, preferredVmId: String? = null): MuseVmEntry? {
         if (!preferredVmId.isNullOrEmpty()) {
             for (vm in vms) {
@@ -620,7 +625,7 @@ class LinkSession(
     private val vmAuthToken: String,
     val device: DeviceDescription,
     private val registerDevice: Boolean = true,
-    private val appId: String? = null,
+    appId: String? = null,
     private val ownerGuard: () -> Boolean = { true },
     private val onRegistered: (museName: String?) -> Unit = {},
     private val commands: LinkSession.() -> List<Command> = { emptyList() },
@@ -691,7 +696,9 @@ class LinkSession(
         val done = CompletableDeferred<Pair<Int, ByteArray>>()
     }
 
-    private fun buildNoiseUrl(): String {
+    private val appId = appId?.let(::validateAppId)
+
+    internal fun buildNoiseUrl(): String {
         if (!noiseUrlOverride.isNullOrEmpty()) return noiseUrlOverride
         val encodedVm = URLEncoder.encode(vmId, "UTF-8").replace("+", "%20")
         val base = "wss://$noiseHost/v1/noise?vm_id=$encodedVm"

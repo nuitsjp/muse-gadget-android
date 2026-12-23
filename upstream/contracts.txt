@@ -1,0 +1,1542 @@
+ble_framing.ChunkAssembler.__init__(self, max_bytes: int=MAX_MESSAGE_BYTES)
+ble_framing.ChunkAssembler.feed(self, packet: bytes)
+ble_framing.ChunkAssembler.reset(self)
+ble_framing.ChunkAssembler:
+ble_framing.encode_chunks(data: bytes, mtu: int=DEFAULT_ATT_MTU)
+ble_server.Advertisement.GetAll(self, interface)
+ble_server.Advertisement.Release(self)
+ble_server.Advertisement.__init__(self, bus: dbus.SystemBus, local_name: str)
+ble_server.Advertisement.properties(self)
+ble_server.Advertisement:
+ble_server.Application.GetManagedObjects(self)
+ble_server.Application.__init__(self, bus: dbus.SystemBus)
+ble_server.Application:
+ble_server.BleServer.__init__(self, local_name: str, on_write: Callable[[bytes], None], on_disconnect: Callable[[], None])
+ble_server.BleServer.disconnect(self, delay: float)
+ble_server.BleServer.mtu(self)
+ble_server.BleServer.open(self)
+ble_server.BleServer.run(self)
+ble_server.BleServer.send_packets(self, packets: list[bytes])
+ble_server.BleServer.stop(self)
+ble_server.BleServer:
+ble_server.Characteristic.GetAll(self, interface)
+ble_server.Characteristic.PropertiesChanged(self, interface, changed, invalidated)
+ble_server.Characteristic.ReadValue(self, options)
+ble_server.Characteristic.StartNotify(self)
+ble_server.Characteristic.StopNotify(self)
+ble_server.Characteristic.WriteValue(self, value, options)
+ble_server.Characteristic.__init__(self, bus: dbus.SystemBus, service: Service, index: int, uuid: str, flags: list[str], on_write: Callable[[bytes, dict], None] | None=None)
+ble_server.Characteristic.notify(self, value: bytes)
+ble_server.Characteristic.properties(self)
+ble_server.Characteristic:
+ble_server.Service.GetAll(self, interface)
+ble_server.Service.__init__(self, bus: dbus.SystemBus, index: int, uuid: str)
+ble_server.Service.properties(self)
+ble_server.Service:
+ble_server.bluetooth_block(adapter: str | None=None)
+ble_setup.BluetoothUnavailable:
+ble_setup.Credentials: access_token, refresh_token, username, api_url, api_url_v2, noise_host, preferred_vm_id
+ble_setup.Network.cached_online(self)
+ble_setup.Network.current_connection_entry(self)
+ble_setup.Network.is_online(self)
+ble_setup.Network:
+ble_setup.ProvisionFailed.__init__(self, status: str)
+ble_setup.ProvisionFailed:
+ble_setup.SetupController.__init__(self, *, pairing: PairingSession, identity: Identity, version: str, transport: Transport, network: Network, provision: Callable[[Credentials, Callable[[Callable[[], bool]], bool]], None], on_complete: Callable[[], None]=lambda: None)
+ble_setup.SetupController.device_info(self)
+ble_setup.SetupController.handle_message(self, raw: bytes, decrypted: bool=False)
+ble_setup.SetupController.on_disconnect(self)
+ble_setup.SetupController.on_write(self, packet: bytes)
+ble_setup.SetupController.send_encrypted_json(self, obj: dict, generation: int=0)
+ble_setup.SetupController.send_json(self, obj: dict)
+ble_setup.SetupController.send_status(self, status: str, generation: int=0)
+ble_setup.SetupController.start(self)
+ble_setup.SetupController.stop(self)
+ble_setup.SetupController:
+ble_setup.Transport.disconnect(self, delay: float)
+ble_setup.Transport.mtu(self)
+ble_setup.Transport.send_packets(self, packets: list[bytes])
+ble_setup.Transport:
+ble_setup.preferred_vm(value: object)
+cli --app-id
+cli --force
+cli --full-duplex
+cli --idle-timeout
+cli --image
+cli --in-wav
+cli --live
+cli --mic-stats
+cli --mic-threshold
+cli --out-wav
+cli --overall-timeout
+cli --run-as
+cli --session-id
+cli --thread-id
+cli --timeout
+cli --verbose
+cli --video-out
+cli --video-player
+cli --vm-id
+cli --wait
+cli --wake-model
+cli --wake-sensitivity
+cli --wake-timeout
+cli --wake-word
+cli.cmd_chat(args: argparse.Namespace)
+cli.cmd_doctor(args: argparse.Namespace)
+cli.cmd_info(args: argparse.Namespace)
+cli.cmd_pair(args: argparse.Namespace)
+cli.cmd_run(args: argparse.Namespace)
+cli.cmd_send_user_msg(args: argparse.Namespace)
+cli.cmd_unpair(args: argparse.Namespace)
+cli.cmd_voice_call(args: argparse.Namespace)
+cli.main(argv: list[str] | None=None)
+commands.DropInCommand.check_params(self, params: dict)
+commands.DropInCommand.spec(self)
+commands.DropInCommand: name, description, argv, required, optional, timeout_ms
+commands.InvalidCommand:
+commands.load(directory: Path)
+commands.parse(name: str, data: dict)
+config.begin_rotation(pairing: dict, directory: Path | None=None)
+config.commands_dir()
+config.custom_server_hosts()
+config.delete_json(name: str, directory: Path | None=None)
+config.end_rotation(directory: Path | None=None)
+config.forget_owner(directory: Path | None=None, *, pairing: dict | None=None)
+config.held_pairing(directory: Path | None=None)
+config.hold_pairing(pairing: dict, directory: Path | None=None)
+config.load_json(name: str, directory: Path | None=None)
+config.owner_lock(directory: Path | None=None)
+config.pairing_is(owner: object)
+config.pairing_owner(pairing: object)
+config.pairing_problem(saved: object)
+config.rotation_journaled(pairing: object, directory: Path | None=None)
+config.save_json(name: str, data: dict, directory: Path | None=None)
+config.save_pairing(record: dict, directory: Path | None=None)
+config.sdk_token(directory: Path | None=None)
+config.sdk_token_fingerprint(token: str | None)
+config.sdk_token_hint(token: str | None)
+config.socket_path()
+config.state_dir()
+config.token_hash(token: object)
+device_guide.check(guide: str)
+device_guide.default_guide()
+device_guide.payload(guide: str)
+doctor --no-pager
+doctor.CheckResult: name, status, detail, hint
+doctor.check_bluetooth()
+doctor.check_dinit_service()
+doctor.check_network()
+doctor.check_openrc_service()
+doctor.check_pairing(directory: Path)
+doctor.check_sdk_token(directory: Path)
+doctor.check_service()
+doctor.check_trust_store()
+doctor.format_check(result: CheckResult)
+doctor.run_checks()
+error_report link.error_report
+error_report.enabled()
+error_report.mark_sent(directory: Path | None=None)
+error_report.pending_message(directory: Path | None=None)
+error_report.run_alive(run: object)
+error_report.watch_run(version: str, directory: Path | None=None)
+executor.Account.current(cls)
+executor.Account.lookup(cls, name: str)
+executor.Account: name, uid, gid, home
+executor.Executor.__init__(self, account: Account, drop_ins: Iterable[DropInCommand]=())
+executor.Executor.file_op(self, op: str, params: dict)
+executor.Executor.run(self, command: str, params: dict, timeout_ms: int | None=None)
+executor.Executor.run_drop_in(self, command: DropInCommand, params: dict)
+executor.Executor.specs(self, *, node_id: str='', display_name: str='', version: str=__version__, model_id: str=DEFAULT_MODEL_ID, model_name: str=DEFAULT_MODEL_NAME, guide: str | None=None)
+executor.Executor.system_run(self, params: dict, timeout_ms: int | None)
+executor.Executor:
+executor.device_health()
+executor.error(message: str)
+executor.ok(payload: dict)
+identity.Identity.ble_name(self)
+identity.Identity.device_id(self)
+identity.Identity.for_pairing(self, pairing: dict | None)
+identity.Identity.node_id(self)
+identity.Identity.paired_node_id(self, pairing: dict)
+identity.Identity.setup_node_id(self)
+identity.Identity.suffix(self)
+identity.Identity: mac, paired
+identity.generate_mac(random_bytes: Callable[[int], bytes]=os.urandom)
+identity.load_or_create(directory: Path | None=None, random_bytes: Callable[[int], bytes]=os.urandom)
+link_client link.invoke
+link_client link.register
+link_client link.result
+link_client link.unpaired
+link_client.DeviceDescription.register_message(self, request_id: str)
+link_client.DeviceDescription.register_params(self)
+link_client.DeviceDescription: node_id, display_name, version, commands, model_id, model_name, guide
+link_client.HttpStream.__init__(self, max_buffer_bytes: int=MAX_STREAM_BUFFER_BYTES)
+link_client.HttpStream.close(self)
+link_client.HttpStream.fail(self, error: Exception)
+link_client.HttpStream.on_frame(self, frame)
+link_client.HttpStream:
+link_client.HttpStreamError.__init__(self, status: int, path: str)
+link_client.HttpStreamError:
+link_client.LinkSession.__init__(self, *, noise_host: str, vm_id: str, vm_auth_token: str, device: DeviceDescription, run_command: Callable[[str, dict, int | None], dict], connect=None, invoke_slots: asyncio.Semaphore | None=None, app_id: str | None=None, register_device: bool=True, owner_guard: Callable[[], bool] | None=None)
+link_client.LinkSession.open_side_chat(self, session_id: str)
+link_client.LinkSession.owned(self)
+link_client.LinkSession.request(self, method: str, path: str, body: bytes=b'', *, headers=None, timeout: float=REQUEST_TIMEOUT_S, service: str='daemon')
+link_client.LinkSession.run(self, stop: asyncio.Event)
+link_client.LinkSession.send(self, message: dict)
+link_client.LinkSession.send_chat(self, message: str, session_id: str | None=None, *, output_modality: str='text', device: str | None=None)
+link_client.LinkSession.send_image(self, image_bytes: bytes, mime_type: str, session_id: str | None=None, *, message: str='', filename: str | None=None, output_modality: str='text')
+link_client.LinkSession.send_voice(self, wav_bytes: bytes, session_id: str | None=None, *, message: str='', output_modality: str | None=None, device: str | None=None)
+link_client.LinkSession.stream_http(self, method: str, path: str, body: bytes=b'', *, headers: Sequence[Header]=(), max_buffer_bytes: int=MAX_STREAM_BUFFER_BYTES)
+link_client.LinkSession.stream_request(self, method: str, path: str, *, headers=None, max_buffer_bytes: int=MAX_BUFFER_BYTES, max_buffer_chunks: int=MAX_BUFFER_CHUNKS)
+link_client.LinkSession.stream_tts(self, message_id: str)
+link_client.LinkSession.subscribe_chat(self, session_id: str | None=None, *, opened: asyncio.Event | None=None)
+link_client.LinkSession.wait_registered(self, timeout: float=HANDSHAKE_TIMEOUT_S)
+link_client.LinkSession.wait_transport_ready(self, timeout: float=HANDSHAKE_TIMEOUT_S)
+link_client.LinkSession:
+link_client.MessageDecoder.__init__(self)
+link_client.MessageDecoder.check(self)
+link_client.MessageDecoder.feed(self, data: bytes)
+link_client.MessageDecoder:
+link_client.Outcome:
+link_client.RequestRejected.__init__(self, status: int | None)
+link_client.RequestRejected:
+link_client.SideChat: session_id, exists
+link_client.acknowledgement(result: dict)
+link_client.check_image(image_bytes: bytes, mime_type: str)
+link_client.check_model(model_id: str, model_name: str, guide: str | None)
+link_client.describe_result(result: dict)
+link_client.encode_message(obj: dict)
+link_client.noise_url(noise_host: str, vm_id: str, app_id: str | None=None)
+link_client.printable(text: str)
+link_client.validate_app_id(app_id: str)
+muse_api.WakeAnswer: status, retry_after
+muse_api.api_root(api_url_v2: str='')
+muse_api.fetch_vms_with_status(access_token: str, root: str=api_root())
+muse_api.may_have_rotated(status: int | None)
+muse_api.refresh_device_token(refresh_token: str, device_id: str, root: str=api_root(), sdk_token: str | None=None)
+muse_api.retry_after_s(value: str | None, date: str | None=None, now: float | None=None)
+muse_api.same_origin(url: str, target: str)
+muse_api.user_agent()
+muse_api.vm_session_id(vm: dict)
+muse_api.wake_vm(access_token: str, vm_id: str, root: str=api_root())
+muse_turn agent.status
+muse_turn delta.message_done
+muse_turn delta.message_start
+muse_turn delta.text_append
+muse_turn message.assistant
+muse_turn task.status
+muse_turn.AgentStatus: activity_code, activity_text
+muse_turn.MuseTurn.__init__(self, session_id: Optional[str]=None, *, owns_chat: bool=False, replay_scope: Optional[ReplayScope]=None, ignore_parentless_until: float=0.0)
+muse_turn.MuseTurn.abandon_reply(self, message_id: str)
+muse_turn.MuseTurn.acknowledge(self, response: dict, *, follow_up: bool=False)
+muse_turn.MuseTurn.complete(self, now: float)
+muse_turn.MuseTurn.expect_follow_up(self)
+muse_turn.MuseTurn.feed(self, event: dict)
+muse_turn.MuseTurn.replies(self)
+muse_turn.MuseTurn.retire(self)
+muse_turn.MuseTurn.settled(self, now: float)
+muse_turn.MuseTurn:
+muse_turn.ReplayScope.__init__(self, limit: int=2048)
+muse_turn.ReplayScope.event_ids(event: dict, *, include_parents: bool=True)
+muse_turn.ReplayScope.observe_idle(self, event: dict, session_id: Optional[str])
+muse_turn.ReplayScope.retire(self, ids: Iterable[tuple[str, str]])
+muse_turn.ReplayScope.retire_request(self, response: dict)
+muse_turn.ReplayScope:
+muse_turn.Reply: message_id, text, streamed, done, bound
+muse_turn.TaskFinished:
+muse_turn.transcript_text(value, message_id: Optional[str]=None)
+network --rescan
+network.active_wifi_ssid()
+network.api_proxy()
+network.current_connection_entry()
+network.is_online(timeout: float=5.0)
+network.proxy_display(proxy: str)
+network.proxy_supported(proxy: str)
+noise/_proto.ProtoError:
+noise/_proto.bool_field(field_number: int, value: bool)
+noise/_proto.bytes_field(field_number: int, value: bytes)
+noise/_proto.decode_int32(value: int)
+noise/_proto.decode_int64(value: int)
+noise/_proto.decode_uint32(value: int)
+noise/_proto.delimited_field(field_number: int, payload: bytes)
+noise/_proto.encode_key(field_number: int, wire_type: int)
+noise/_proto.encode_varint(value: int)
+noise/_proto.int32_field(field_number: int, value: int)
+noise/_proto.int64_field(field_number: int, value: int)
+noise/_proto.read_delimited(data: bytes, offset: int)
+noise/_proto.read_key(data: bytes, offset: int)
+noise/_proto.read_varint(data: bytes, offset: int)
+noise/_proto.signed_int32_value(value: int)
+noise/_proto.signed_int64_value(value: int)
+noise/_proto.skip_field(data: bytes, offset: int, wire_type: int)
+noise/_proto.string_field(field_number: int, value: str)
+noise/_proto.uint32_field(field_number: int, value: int)
+noise/_proto.varint_field(field_number: int, value: int)
+noise/envelope.ApplicationRequest: verb, path, headers, body, end_body
+noise/envelope.ApplicationResponse: status, headers, body, end_body
+noise/envelope.BodyChunk: data, end_body
+noise/envelope.Header: key, value
+noise/envelope.Reset: code, reason
+noise/envelope.ResetCode:
+noise/envelope.ServiceFrame.body_chunk(cls, stream_id: int, body_chunk: BodyChunk)
+noise/envelope.ServiceFrame.request(cls, stream_id: int, request: ApplicationRequest)
+noise/envelope.ServiceFrame.reset(cls, stream_id: int, reset: Reset)
+noise/envelope.ServiceFrame.response(cls, stream_id: int, response: ApplicationResponse)
+noise/envelope.ServiceFrame: stream_id, kind, value
+noise/envelope.ServiceRequest: service, payload
+noise/envelope.ServiceResponse: payload
+noise/envelope.ServiceType:
+noise/envelope.decode_application_request(data: bytes)
+noise/envelope.decode_application_response(data: bytes)
+noise/envelope.decode_body_chunk(data: bytes)
+noise/envelope.decode_header(data: bytes)
+noise/envelope.decode_reset(data: bytes)
+noise/envelope.decode_service_frame(data: bytes)
+noise/envelope.decode_service_request(data: bytes)
+noise/envelope.decode_service_response(data: bytes)
+noise/envelope.encode_application_request(request: ApplicationRequest)
+noise/envelope.encode_application_response(response: ApplicationResponse)
+noise/envelope.encode_body_chunk(chunk: BodyChunk)
+noise/envelope.encode_header(header: Header)
+noise/envelope.encode_reset(reset: Reset)
+noise/envelope.encode_service_frame(frame: ServiceFrame)
+noise/envelope.encode_service_request(request: ServiceRequest)
+noise/envelope.encode_service_response(response: ServiceResponse)
+noise/framing.NoiseFrameDecoder.__init__(self)
+noise/framing.NoiseFrameDecoder.decode(self, frame_bytes: bytes)
+noise/framing.NoiseFrameDecoder:
+noise/framing.NoiseTransportFrame: chunk_id, chunk_index, total_chunks, payload
+noise/framing.decode_noise_frame(data: bytes)
+noise/framing.encode_noise_frame(frame: NoiseTransportFrame)
+noise/framing.encode_noise_frames(data: bytes, chunk_id: Optional[int]=None)
+noise/noise_xx.CipherState.__init__(self)
+noise/noise_xx.CipherState.decrypt_with_ad(self, ad: bytes, ciphertext: bytes)
+noise/noise_xx.CipherState.encrypt_with_ad(self, ad: bytes, plaintext: bytes)
+noise/noise_xx.CipherState.has_key(self)
+noise/noise_xx.CipherState.initialize_key(self, key: bytes)
+noise/noise_xx.CipherState:
+noise/noise_xx.NoiseProtocolError:
+noise/noise_xx.NoiseXXInitiator.__init__(self)
+noise/noise_xx.NoiseXXInitiator.destroy(self)
+noise/noise_xx.NoiseXXInitiator.handshake_hash(self)
+noise/noise_xx.NoiseXXInitiator.initialize(self)
+noise/noise_xx.NoiseXXInitiator.read_message2(self, msg: bytes)
+noise/noise_xx.NoiseXXInitiator.remote_static_public_key(self)
+noise/noise_xx.NoiseXXInitiator.split(self)
+noise/noise_xx.NoiseXXInitiator.write_message1(self)
+noise/noise_xx.NoiseXXInitiator.write_message3(self)
+noise/noise_xx.NoiseXXInitiator:
+noise/noise_xx.NoiseXXResponder.__init__(self, payload: bytes=b'')
+noise/noise_xx.NoiseXXResponder.handshake_hash(self)
+noise/noise_xx.NoiseXXResponder.initialize(self)
+noise/noise_xx.NoiseXXResponder.read_message1_and_write_message2(self, msg1: bytes)
+noise/noise_xx.NoiseXXResponder.read_message3(self, msg3: bytes)
+noise/noise_xx.NoiseXXResponder.split(self)
+noise/noise_xx.NoiseXXResponder:
+noise/noise_xx.build_nonce_iv(nonce: int)
+noise/transport.DecryptedFrame.body_chunk(self)
+noise/transport.DecryptedFrame.reset(self)
+noise/transport.DecryptedFrame.response(self)
+noise/transport.DecryptedFrame: kind, stream_id, value
+noise/transport.EncryptedFrames: stream_id, frames
+noise/transport.NoiseTransport.__init__(self, send: CipherState, recv: CipherState)
+noise/transport.NoiseTransport.decrypt_frame(self, ciphertext: bytes)
+noise/transport.NoiseTransport.encrypt_body_chunk(self, stream_id: int, data: bytes, service: Union[str, ServiceType]='daemon', end_body: bool=False)
+noise/transport.NoiseTransport.encrypt_http_request(self, http_method: str, path: str, body: bytes=b'', service: Union[str, ServiceType]='daemon', headers: Optional[Sequence[Header]]=None)
+noise/transport.NoiseTransport.encrypt_reset(self, stream_id: int, service: Union[str, ServiceType]='daemon', reason: str='', code: ResetCode=ResetCode.CANCELLED)
+noise/transport.NoiseTransport.start_stream_request(self, http_method: str, path: str, service: Union[str, ServiceType]='daemon', headers: Optional[Sequence[Header]]=None)
+noise/transport.NoiseTransport:
+noise/transport.decode_request_envelope(data: bytes)
+noise/transport.encode_response_envelope(frame: ServiceFrame)
+pair.PairOutcome:
+pair.PairResult: outcome, sdk_token_problem
+pair.SetupWindow: ble_name, timeout_s, has_sdk_token
+pair.pair(*, on_open: Callable[[SetupWindow], None], force: bool=False, timeout_s: int=SETUP_WINDOW_S)
+pairing.PairingError.__init__(self, status: str)
+pairing.PairingError:
+pairing.PairingSession.__init__(self, *, node_id: str, device_id: str, mac: str, firmware_version: str, sdk_token: str | None=None, clock: Callable[[], float]=time.monotonic, generate_key: Callable[[], ec.EllipticCurvePrivateKey]=_generate_device_key, random_bytes: Callable[[int], bytes]=os.urandom)
+pairing.PairingSession.commit_provisioning(self, generation: int, commit: Callable[[], bool])
+pairing.PairingSession.confirmed(self)
+pairing.PairingSession.decrypt(self, envelope: dict)
+pairing.PairingSession.device_info(self)
+pairing.PairingSession.encrypt_json(self, plaintext: str, generation: int=0)
+pairing.PairingSession.encrypt_status(self, status: str, generation: int=0)
+pairing.PairingSession.extend_provisioning(self, generation: int)
+pairing.PairingSession.handle_client_finished(self, command: dict)
+pairing.PairingSession.handle_hello(self, message: dict)
+pairing.PairingSession.is_current(self, generation: int)
+pairing.PairingSession.mark_provisioning(self)
+pairing.PairingSession.reset(self)
+pairing.PairingSession.state(self)
+pairing.PairingSession:
+pairing.PairingState:
+pairing.b64url_decode(text: object, max_chars: int=_MAX_B64_CHARS)
+pairing.b64url_encode(data: bytes)
+pairing.build_transcript(*, community: bool, auth_epoch: int, policy: str, device_id: str, node_id: str, mac: str, firmware_version: str, mobile_pub: str, device_pub: str, mobile_nonce: str, device_nonce: str)
+pairing.derive_session_keys(ecdh_secret: bytes, mobile_nonce: bytes, device_nonce: bytes, transcript_hash: bytes)
+pairing.parse_counter(text: object)
+pairing.record_aad(session_id_b64: str, direction: int, counter: int)
+pairing.record_nonce(direction: int, counter: int)
+rtc/join.JoinAnswer: server_ufrag, status, ipv4, ipv6
+rtc/join.JoinOffer: payload, client_ufrag, server_ufrag, client_pwd, server_pwd, srtp_key, client_session_id, transaction_id
+rtc/join.build_join(*, thread_id: str | None, edge_host: str, edge_port: int, vip_type: int, video: bool)
+rtc/join.parse_join_response(payload: bytes)
+rtc/join.session_params(thread_id: str | None)
+rtc/media.MediaSession.__init__(self, offer: JoinOffer, answer: JoinAnswer, host: str, port: int, *, on_audio: Callable[[bytes], None] | None=None, on_video: Callable[[bytes, tuple[int, int] | None], None] | None=None, tcp: bool=True, udp: bool=True)
+rtc/media.MediaSession.close(self)
+rtc/media.MediaSession.connect(self, timeout: float=10.0)
+rtc/media.MediaSession.request_keyframe(self)
+rtc/media.MediaSession.send_audio(self, pcm48_20ms: bytes)
+rtc/media.MediaSession:
+rtc/media.MediaStats: transport, bytes_in, rtp_audio, rtp_video, rtcp, srtp_errors, decode_errors, late_audio, video_frames, plis_sent, started
+rtc/opus.OpusDecoder.__init__(self)
+rtc/opus.OpusDecoder.close(self)
+rtc/opus.OpusDecoder.decode(self, packet: bytes | None)
+rtc/opus.OpusDecoder:
+rtc/opus.OpusEncoder.__init__(self, bitrate: int=32000)
+rtc/opus.OpusEncoder.close(self)
+rtc/opus.OpusEncoder.encode(self, pcm: bytes)
+rtc/opus.OpusEncoder:
+rtc/opus.OpusUnavailable:
+rtc/opus.ensure_available()
+rtc/rtp.H264Depacketizer.__init__(self)
+rtc/rtp.H264Depacketizer.push(self, packet: RtpPacket)
+rtc/rtp.H264Depacketizer:
+rtc/rtp.RtpPacket: payload_type, marker, seq, timestamp, ssrc, payload
+rtc/rtp.build_pli(sender_ssrc: int, media_ssrc: int)
+rtc/rtp.build_rtp(payload_type: int, seq: int, timestamp: int, ssrc: int, payload: bytes, marker: bool=False)
+rtc/rtp.is_rtcp(data: bytes)
+rtc/rtp.parse_rtp(data: bytes)
+rtc/rtp.sps_dimensions(access_unit: bytes)
+rtc/srtp.SrtpError:
+rtc/srtp.SrtpSession.__init__(self, key_salt: bytes)
+rtc/srtp.SrtpSession.protect_rtcp(self, packet: bytes)
+rtc/srtp.SrtpSession.protect_rtp(self, packet: bytes)
+rtc/srtp.SrtpSession.unprotect_rtcp(self, packet: bytes)
+rtc/srtp.SrtpSession.unprotect_rtp(self, packet: bytes)
+rtc/srtp.SrtpSession:
+rtc/srtp.rtp_header_len(packet: bytes)
+rtc/stun.binding_request(username: str, password: str, priority: int, tie_breaker: int, *, nominate: bool=True)
+rtc/stun.is_stun(data: bytes)
+rtc/stun.parse_response(data: bytes, txid: bytes, password: str)
+server_hosts.api_allowed(url: object)
+server_hosts.noise_allowed(host: object)
+server_hosts.noise_host(saved: object)
+service message.assistant
+service message.user
+service.Backoff.next_delay(self)
+service.Backoff.reset(self)
+service.Backoff: failures, floor
+service.Rotation:
+service.Service.describe(self)
+service.Service.run(self)
+service.Service.run_command(self, name: str, params: dict, timeout_ms: int | None=None)
+service.Service.serve(self, session: LinkSession, vm: dict, stop: asyncio.Event)
+service.Service.serve_local(self, path)
+service.Service.stop(self)
+service.Service: identity, executor, sdk_token, display_name, model_id, model_name, guide, _stop, _last_refresh_attempt, _unanswered, _next_wake, _wake_task, _wake_holds, _wake_owner, _sdk_token_change_warned, _current, _owner, _owner_gone, _invoke_slots, _reply_waits
+service.forget_owner_of(pairing: dict)
+service.rotate_tokens(pairing: dict, node_id: str, api: str, sdk_token: str | None)
+service.run_service(identity: Identity, executor: Executor, sdk_token: str | None=None, make_service=Service)
+service.select_vm(vms: list[dict], preferred_vm_id: object=None)
+service.send_and_wait(session: LinkSession, send, session_id: str | None, wait_s: float)
+streaming.HTTPStatusError.__init__(self, status: int, body: bytes)
+streaming.HTTPStatusError:
+streaming.StreamingRequest.__init__(self, session, stream_id: int, *, max_buffer_bytes: int, max_buffer_chunks: int)
+streaming.StreamingRequest.aclose(self)
+streaming.StreamingRequest.ended(self)
+streaming.StreamingRequest.fail(self, error: Exception)
+streaming.StreamingRequest.half_close(self)
+streaming.StreamingRequest.on_frame(self, frame)
+streaming.StreamingRequest.read(self)
+streaming.StreamingRequest.send_body(self, data: bytes, *, end_body: bool=False, check=None)
+streaming.StreamingRequest.wait_response(self)
+streaming.StreamingRequest:
+streaming.read_ndjson(stream, *, max_line_bytes: int=MAX_LINE_BYTES)
+terminal_chat delta.message_done
+terminal_chat delta.message_start
+terminal_chat delta.text_append
+terminal_chat message.assistant
+terminal_chat message.user
+terminal_chat.LiveReplies.__init__(self, session_id=None)
+terminal_chat.LiveReplies.feed(self, event)
+terminal_chat.LiveReplies:
+terminal_chat.LiveUsers.__init__(self, session_id=None)
+terminal_chat.LiveUsers.feed(self, event)
+terminal_chat.LiveUsers.finish_send(self, response=None)
+terminal_chat.LiveUsers.remember(self, identifier)
+terminal_chat.LiveUsers:
+terminal_chat.command(args)
+terminal_chat.run_chat(session_id=None, *, input_reader=None, output=None)
+terminal_chat.run_until_interrupted(session_id=None)
+terminal_chat_ui.PlainDisplay.__init__(self, output)
+terminal_chat_ui.PlainDisplay.clear(self)
+terminal_chat_ui.PlainDisplay.close(self)
+terminal_chat_ui.PlainDisplay.reply(self, reply, rendered)
+terminal_chat_ui.PlainDisplay.status(self, text)
+terminal_chat_ui.PlainDisplay.user(self, text)
+terminal_chat_ui.PlainDisplay.write(self, text)
+terminal_chat_ui.PlainDisplay:
+terminal_chat_ui.TerminalDisplay.__init__(self)
+terminal_chat_ui.TerminalDisplay.clear(self)
+terminal_chat_ui.TerminalDisplay.close(self)
+terminal_chat_ui.TerminalDisplay.draw(self)
+terminal_chat_ui.TerminalDisplay.readline(self, limit)
+terminal_chat_ui.TerminalDisplay.reply(self, reply, rendered)
+terminal_chat_ui.TerminalDisplay.status(self, text)
+terminal_chat_ui.TerminalDisplay.user(self, text)
+terminal_chat_ui.TerminalDisplay.write(self, text)
+terminal_chat_ui.TerminalDisplay:
+test_ble_framing.test_changed_total_mid_message_discards_it
+test_ble_framing.test_chunk_headers
+test_ble_framing.test_chunk_payload_follows_mtu
+test_ble_framing.test_empty_message_is_one_chunk
+test_ble_framing.test_index_zero_restarts_the_message
+test_ble_framing.test_out_of_order_chunk_discards_the_message
+test_ble_framing.test_oversize_message_is_discarded
+test_ble_framing.test_plain_write_passes_through
+test_ble_framing.test_round_trip
+test_ble_framing.test_too_many_chunks_is_an_error
+test_ble_framing.test_zero_total_is_ignored
+test_ble_setup.test_bad_hello_gets_a_plaintext_error
+test_ble_setup.test_decrypt_failure_disconnects_without_a_plaintext_reply
+test_ble_setup.test_device_info_is_answered_mid_session_and_a_new_hello_restarts
+test_ble_setup.test_device_info_matches_the_pairing_transcript_fields
+test_ble_setup.test_device_info_never_waits_for_the_network_probe
+test_ble_setup.test_disconnect_clears_the_session
+test_ble_setup.test_full_setup_flow
+test_ble_setup.test_hello_returns_pairing_ready_in_chunks_at_minimum_mtu
+test_ble_setup.test_offline_device_reports_wifi_failure_and_can_retry
+test_ble_setup.test_plaintext_is_ignored_once_pairing_starts
+test_ble_setup.test_provision_passes_on_the_vm_the_app_named
+test_ble_setup.test_provision_refusal_without_session_keys_does_not_deadlock
+test_ble_setup.test_provision_requires_device_tokens
+test_ble_setup.test_provisioning_checks_the_network_live
+test_ble_setup.test_rejected_token_reports_auth_failed_and_disconnects
+test_ble_setup.test_setup_and_unpair_leave_no_wifi_behind
+test_ble_setup.test_setup_commands_need_encryption
+test_ble_setup.test_setup_network_live_check_returns_its_own_answer
+test_ble_setup.test_setup_network_probes_before_setup_opens_then_in_the_background
+test_ble_setup.test_setup_network_waits_at_most_its_bound_for_the_first_probe
+test_ble_setup.test_writes_are_reassembled_before_dispatch
+test_ble_setup.test_wrong_first_record_means_the_session_can_never_confirm
+test_command_guard.test_a_command_named_by_its_path_is_never_allowed_and_keeps_a_strict_default
+test_command_guard.test_a_command_run_through_another_is_blocked_as_itself
+test_command_guard.test_a_command_the_policy_lists_but_the_guard_doesn_t_know_confirms
+test_command_guard.test_a_command_the_policy_takes_off_the_list_is_never_the_default
+test_command_guard.test_a_command_the_policy_takes_off_the_list_keeps_a_strict_default
+test_command_guard.test_a_configured_path_with_dotdot_after_a_link_protects_where_it_leads
+test_command_guard.test_a_configured_policy_that_is_gone_stops_the_service
+test_command_guard.test_a_guard_built_for_another_home_is_refused
+test_command_guard.test_a_guarded_service_built_in_code_checks_the_install
+test_command_guard.test_a_guarded_service_checks_as_its_executor_s_account
+test_command_guard.test_a_line_the_shell_interprets_keeps_a_strict_default
+test_command_guard.test_a_path_the_guard_can_t_search_is_not_relied_on
+test_command_guard.test_a_path_through_a_missing_directory_and_dotdot_is_not_allowed
+test_command_guard.test_a_permissive_default_keeps_the_specific_rules
+test_command_guard.test_a_place_code_runs_from_stays_one_through_a_link_and_whatever_policy_json_says
+test_command_guard.test_a_policy_named_through_an_entry_the_account_can_replace_won_t_start
+test_command_guard.test_a_protected_path_that_becomes_a_link_stays_protected
+test_command_guard.test_a_recursive_delete_of_everything_under_root_is_blocked
+test_command_guard.test_a_redirection_through_a_link_into_a_startup_file_is_blocked
+test_command_guard.test_a_sensitive_working_directory_blocks_bare_names
+test_command_guard.test_a_service_not_run_as_root_skips_the_install_check_and_says_so
+test_command_guard.test_a_service_that_can_t_switch_to_its_executor_s_account_is_refused
+test_command_guard.test_a_specific_confirm_beats_a_strict_default_but_not_a_block
+test_command_guard.test_a_state_directory_holding_the_home_stops_the_guarded_service
+test_command_guard.test_a_working_directory_linked_out_of_a_protected_one_is_still_protected
+test_command_guard.test_a_working_directory_that_isn_t_absolute_is_not_relied_on
+test_command_guard.test_a_working_directory_that_isn_t_plain_is_never_decoded
+test_command_guard.test_a_write_by_a_system_path_that_links_into_the_home_is_blocked
+test_command_guard.test_a_write_over_a_home_link_replaces_only_the_link
+test_command_guard.test_a_write_spelled_outside_the_home_is_not_allowed_by_where_it_leads
+test_command_guard.test_a_write_to_a_directory_path_is_not_allowed
+test_command_guard.test_a_write_to_a_protected_directory_path_is_blocked
+test_command_guard.test_a_write_where_the_account_runs_code_later_is_blocked
+test_command_guard.test_an_install_on_the_built_in_policy_is_checked_where_a_policy_could_appear
+test_command_guard.test_another_spelling_of_the_home_is_expanded_as_the_shell_does
+test_command_guard.test_any_other_hidden_file_of_the_home_is_confirmed
+test_command_guard.test_anything_the_shell_interprets_confirms
+test_command_guard.test_check_fails_closed_when_ledger_raises
+test_command_guard.test_check_fails_closed_when_policy_raises
+test_command_guard.test_commands_that_walk_a_tree_confirm
+test_command_guard.test_extra_block_substrings
+test_command_guard.test_flags_and_operands_outside_the_table_confirm
+test_command_guard.test_guard_blocks_scope_expansion_end_to_end
+test_command_guard.test_guarded_service_blocks_and_confirms_before_running
+test_command_guard.test_guarded_service_run_command_never_raises
+test_command_guard.test_guarded_service_without_guard_delegates
+test_command_guard.test_layer1_allows
+test_command_guard.test_layer1_blocks
+test_command_guard.test_layer1_blocks_paths
+test_command_guard.test_ledger_concurrent_appends_keep_chain_intact
+test_command_guard.test_ledger_masks_secrets
+test_command_guard.test_ledger_summarises_file_write_without_raw_data
+test_command_guard.test_ledger_verify_passes_and_tampering_fails
+test_command_guard.test_links_are_followed_to_what_they_reach
+test_command_guard.test_literal_command_lines_are_allowed
+test_command_guard.test_nested_find_actions_are_checked_in_bounded_time
+test_command_guard.test_other_command_lines_confirm
+test_command_guard.test_oversized_command_is_confirmed_not_parsed
+test_command_guard.test_reading_a_sensitive_path_through_a_redirection_is_blocked
+test_command_guard.test_scope_allows_the_named_target
+test_command_guard.test_scope_flags_draft_vs_whole_directory
+test_command_guard.test_scope_not_evaluated_without_request
+test_command_guard.test_something_before_the_command_is_never_allowed
+test_command_guard.test_the_default_policy_file_lists_the_table
+test_command_guard.test_the_directories_the_guard_and_musegadget_import_from_are_never_written
+test_command_guard.test_the_evaluator_ignores_the_account_s_python_startup
+test_command_guard.test_the_evaluator_runs_the_policy_it_started_with
+test_command_guard.test_the_evaluator_takes_only_a_clean_answer
+test_command_guard.test_the_gadget_s_own_state_ledger_and_drop_ins_are_protected_wherever_configured
+test_command_guard.test_the_guarded_service_runs_as_the_plain_one_does
+test_command_guard.test_the_install_check_counts_a_directory_the_policy_path_leaves_with_dotdot
+test_command_guard.test_the_install_check_ends_on_a_doubled_slash
+test_command_guard.test_the_install_check_enters_a_linked_package_directory
+test_command_guard.test_the_install_check_follows_each_link_the_interpreter_goes_through
+test_command_guard.test_the_install_check_follows_the_interpreter_as_launched
+test_command_guard.test_the_install_check_skips_what_the_account_can_t_reach
+test_command_guard.test_the_ledger_masks_secrets_in_decision_reasons
+test_command_guard.test_the_ledger_outlives_an_unpair
+test_command_guard.test_the_policy_s_command_list_can_only_narrow_the_table
+test_command_guard.test_the_service_checks_paths_as_the_command_account
+test_command_guard.test_the_service_won_t_start_on_code_the_command_account_can_change
+test_command_guard.test_unbalanced_quotes_confirm_not_allow
+test_command_guard.test_with_no_policy_configured_the_built_in_policy_runs
+test_commands.test_bad_json_shapes_do_not_stop_loading
+test_commands.test_bad_parameter_types_do_not_stop_loading
+test_commands.test_builtin_names_are_all_reserved
+test_commands.test_check_params_keeps_only_declared_parameters
+test_commands.test_check_params_rejects
+test_commands.test_commands_dir
+test_commands.test_directory_trust_boundary
+test_commands.test_disk_loaded_drop_in_really_runs_as_unprivileged_account
+test_commands.test_drop_in_bad_params_never_start_the_program
+test_commands.test_drop_in_cannot_replace_a_builtin
+test_commands.test_drop_in_cannot_take_the_guide_command
+test_commands.test_drop_in_drains_both_outputs_while_writing_large_stdin
+test_commands.test_drop_in_failure_reports_the_last_stderr_line
+test_commands.test_drop_in_failure_without_stderr
+test_commands.test_drop_in_gets_its_params_on_stdin_and_returns_json
+test_commands.test_drop_in_json_that_is_not_an_object_is_text
+test_commands.test_drop_in_large_output_is_truncated
+test_commands.test_drop_in_large_unread_stdin_obeys_deadline
+test_commands.test_drop_in_plain_text_output
+test_commands.test_drop_in_returns_when_parent_exits_with_descendant_holding_pipes
+test_commands.test_drop_in_runs_in_the_account_home_with_the_safe_environment
+test_commands.test_drop_in_that_cannot_start
+test_commands.test_drop_in_times_out_and_kills_the_process_group
+test_commands.test_file_trust_checks_still_apply_in_a_safe_directory
+test_commands.test_load_a_missing_directory
+test_commands.test_load_as_root_checks_the_mode
+test_commands.test_load_refuses_non_directory_and_directory_symlink
+test_commands.test_load_skips_bad_files_and_keeps_good_ones
+test_commands.test_load_skips_deeply_nested_json
+test_commands.test_load_skips_files_root_does_not_own
+test_commands.test_load_skips_oversize_files
+test_commands.test_load_skips_symlinks_and_special_files
+test_commands.test_loader_does_not_swallow_process_cancellation
+test_commands.test_non_root_development_can_use_its_own_writable_directory
+test_commands.test_number_accepts_integers_but_not_booleans
+test_commands.test_one_unreadable_file_does_not_stop_loading
+test_commands.test_parse_defaults
+test_commands.test_parse_registers_the_spec_without_exec
+test_commands.test_parse_rejects_a_non_object
+test_commands.test_parse_rejects_bad_names
+test_commands.test_parse_rejects_bad_specs
+test_commands.test_parse_rejects_reserved_names
+test_commands.test_registration_accounts_for_escaping_and_metadata
+test_commands.test_registration_below_at_and_above_boundary
+test_commands.test_registration_many_small_definitions_is_deterministic
+test_commands.test_registration_rejects_oversize_metadata_without_removing_builtins
+test_commands.test_run_child_bounds_continuous_output_and_timeout
+test_commands.test_run_child_handles_closed_stdin_before_request_is_written
+test_commands.test_specs_add_drop_ins_after_the_builtins
+test_commands.test_specs_are_unchanged_without_drop_ins
+test_commands.test_unexpected_failure_is_isolated_without_logging_its_contents
+test_commands.test_unknown_commands_are_still_unsupported
+test_config.test_a_crash_record_that_cant_be_read_goes_at_an_owner_change
+test_config.test_a_forced_pairing_that_fails_to_save_keeps_the_old_one_and_its_files
+test_config.test_a_new_pairing_starts_from_the_devices_files
+test_config.test_a_new_pairing_that_cant_take_the_old_ones_place_leaves_no_pairing
+test_config.test_a_pairing_a_cut_left_mid_write_goes_from_a_directory_this_package_didnt_make
+test_config.test_a_pairing_saved_meanwhile_stays
+test_config.test_a_state_directory_this_package_makes_is_swept
+test_config.test_a_waiting_crash_report_goes_with_the_owner
+test_config.test_each_pairing_has_its_own_owner_whatever_its_tokens
+test_config.test_load_json_does_not_mistake_permission_denied_for_missing
+test_config.test_load_json_treats_undecodable_bytes_as_missing
+test_config.test_pairing_waits_for_an_unpair_under_way
+test_config.test_sdk_token_environment_overrides_the_file
+test_config.test_sdk_token_is_absent_by_default
+test_config.test_sdk_token_reads_the_state_file
+test_config.test_sdk_token_rejects_tokens_gadgets_could_not_issue
+test_config.test_unpairing_a_directory_this_package_didnt_make_takes_a_pairing_cut_short_too
+test_config.test_unpairing_a_directory_this_package_didnt_make_takes_only_the_pairing
+test_config.test_unpairing_keeps_only_the_device_files
+test_config.test_unpairing_takes_the_pairing_last
+test_config.test_unpairing_without_a_state_directory_does_nothing
+test_config.test_writers_saving_one_file_at_once_each_land_whole
+test_doctor.test_bluetooth_checks_default_controller_power
+test_doctor.test_bluetooth_execution_errors_are_reported
+test_doctor.test_cli_renders_checks_and_sets_exit_status
+test_doctor.test_dinit_service_is_checked_with_dinitctl
+test_doctor.test_doctor_continues_after_failures_without_changing_saved_files
+test_doctor.test_invalid_pairing_is_reported_without_echoing_contents
+test_doctor.test_invalid_pairing_timestamp_is_reported
+test_doctor.test_missing_bluetooth_tool_is_only_a_warning
+test_doctor.test_missing_pairing_leaves_directory_absent
+test_doctor.test_missing_sdk_token_is_reported
+test_doctor.test_missing_systemctl_has_actionable_failure
+test_doctor.test_network_fails_on_an_unsupported_proxy_without_probing
+test_doctor.test_network_names_the_proxy_without_its_credentials
+test_doctor.test_network_reuses_setup_probe_with_timeout
+test_doctor.test_non_utf8_pairing_is_reported
+test_doctor.test_openrc_service_is_checked_with_rc_service
+test_doctor.test_pairing_accepts_saved_tokens_without_creating_identity
+test_doctor.test_pairing_without_a_node_id_is_reported
+test_doctor.test_sdk_token_checks_format_without_echoing_it
+test_doctor.test_sdk_token_read_errors_are_not_treated_as_absent
+test_doctor.test_sdk_token_uses_existing_environment_precedence
+test_doctor.test_service_checks_both_state_and_exit_code
+test_doctor.test_service_execution_errors_are_reported
+test_doctor.test_trust_store_fails_while_musegadget_would_refuse_to_connect
+test_doctor.test_trust_store_is_ok_without_distrusted_roots
+test_doctor.test_trust_store_warns_about_retired_roots
+test_doctor.test_unreadable_pairing_is_reported_without_exception_contents
+test_doctor.test_unsupported_platform_does_not_probe_or_create_state
+test_doctor_output.test_diagnostic_tolerates_undecodable_tool_output
+test_error_report.test_a_clean_run_reports_nothing
+test_error_report.test_a_crash_after_an_owner_change_is_the_new_owners_to_hear_of
+test_error_report.test_a_crash_before_an_owner_change_is_never_reported_to_the_next_owner
+test_error_report.test_a_run_that_did_not_crash_is_not_reported
+test_error_report.test_a_service_killed_while_the_machine_stayed_up_is_reported
+test_error_report.test_a_signal_or_exit_is_a_clean_run
+test_error_report.test_an_escaped_exception_is_reported_by_the_next_run
+test_error_report.test_an_unwritable_state_directory_does_not_stop_the_service
+test_error_report.test_crashes_in_a_row_are_counted_until_a_clean_run
+test_error_report.test_every_read_and_save_of_the_record_holds_the_pairings_lock
+test_error_report.test_the_report_waits_through_clean_runs_until_it_is_sent
+test_error_report.test_the_service_sends_the_report_once_a_session_registers
+test_error_report.test_turned_off_it_records_and_sends_nothing
+test_error_report.test_without_a_boot_id_only_exceptions_are_reported
+test_executor.test_clip_bounds_the_json_encoded_size
+test_executor.test_device_health_reports_basics
+test_executor.test_file_paths_must_be_absolute
+test_executor.test_file_read_eof_uses_content_not_stat_size
+test_executor.test_file_write_drops_setuid_setgid_and_sticky_bits
+test_executor.test_file_write_keeps_the_mode_of_the_file_it_replaces
+test_executor.test_file_write_keeps_the_partial_file_private_until_it_is_done
+test_executor.test_file_write_rejects_a_bad_checksum
+test_executor.test_file_write_rejects_out_of_order_chunks
+test_executor.test_file_write_then_read_round_trip
+test_executor.test_file_write_without_overwrite_uses_the_child_protocol
+test_executor.test_read_available_stops_at_deadline_with_a_continuously_readable_pipe
+test_executor.test_system_run_defaults_to_the_account_home
+test_executor.test_system_run_requires_a_command
+test_executor.test_system_run_returns_output_and_exit_code
+test_executor.test_system_run_returns_when_the_shell_exits_but_a_child_holds_the_pipes
+test_executor.test_system_run_timeout_does_not_wait_for_a_detached_process
+test_executor.test_system_run_times_out_and_kills_the_process_group
+test_executor.test_system_run_truncates_large_output
+test_executor.test_unknown_command
+test_identity.test_corrupt_identity_is_replaced
+test_identity.test_generated_mac_is_locally_administered_unicast
+test_identity.test_identity_persists
+test_identity.test_load_reads_the_pairings_node_id
+test_identity.test_names_share_the_suffix
+test_identity.test_the_apps_list_the_ble_name
+test_identity.test_the_node_id_is_the_pairings
+test_link_client.test_a_bad_frame_after_other_messages_still_ends_the_session
+test_link_client.test_a_command_from_the_session_of_a_pairing_gone_never_runs
+test_link_client.test_a_command_queued_for_a_worker_never_runs_once_its_pairing_is_gone
+test_link_client.test_a_pairing_gone_while_the_connection_opens_sends_no_upgrade
+test_link_client.test_a_refused_upgrade_says_whether_the_vm_could_be_reached
+test_link_client.test_a_removal_followed_by_a_bad_frame_in_the_same_chunk_still_unpairs
+test_link_client.test_a_send_waiting_for_the_lock_goes_nowhere_once_its_guard_says_no
+test_link_client.test_a_session_whose_pairing_is_gone_sends_neither_its_bearer_nor_a_handshake
+test_link_client.test_a_side_chat_muse_refuses_raises_its_status
+test_link_client.test_acknowledgement_raises_for_a_refused_request
+test_link_client.test_acknowledgement_requires_a_response_object
+test_link_client.test_acknowledgement_returns_what_muse_acknowledged
+test_link_client.test_another_refused_upgrade_still_fails_the_session
+test_link_client.test_callback_failure_gets_correlated_result_and_session_stays_usable
+test_link_client.test_cancelled_invoke_holds_slot_until_worker_finishes
+test_link_client.test_cancelled_multiframe_send_preserves_noise_nonces_for_next_request
+test_link_client.test_cancelling_queued_invoke_does_not_start_command_or_release_slot
+test_link_client.test_chat_events_the_parser_rejects_are_dropped_and_the_subscription_continues
+test_link_client.test_check_image_accepts_exactly_the_limit_and_supported_types
+test_link_client.test_decoder_drops_messages_that_are_not_utf8
+test_link_client.test_decoder_handles_json_depth_limit_and_keeps_adjacent_messages
+test_link_client.test_decoder_handles_split_and_batched_messages
+test_link_client.test_decoder_rejects_oversize_messages
+test_link_client.test_decoder_returns_the_messages_before_a_bad_length_then_refuses
+test_link_client.test_describe_result
+test_link_client.test_description_rejects_what_muse_would_not_take
+test_link_client.test_disconnect_wakes_a_waiting_tts_consumer
+test_link_client.test_drop_in_command_is_registered_and_runs_over_the_session
+test_link_client.test_each_invoke_logs_how_it_ended_but_not_what_it_ran
+test_link_client.test_failed_executor_submission_releases_invoke_slot
+test_link_client.test_forbidden_control_stream
+test_link_client.test_invocation_cancelled_while_waiting_for_slot_sends_nothing
+test_link_client.test_invocation_does_not_swallow_process_control_exceptions
+test_link_client.test_invocation_transport_failure_propagates
+test_link_client.test_invoke_failure_releases_slot_for_later_commands
+test_link_client.test_largest_image_uploads_in_chunks_as_an_image_item_after_its_text
+test_link_client.test_model_name_takes_printable_ascii_that_json_leaves_as_is
+test_link_client.test_non_string_invocation_gets_correlated_failure
+test_link_client.test_opening_a_side_chat_reports_whether_muse_has_it
+test_link_client.test_overdeep_response_falls_back_to_text_like_malformed_json
+test_link_client.test_oversized_chat_event_is_bounded_and_cancels_subscription
+test_link_client.test_printable_replaces_control_characters
+test_link_client.test_reconnect_waits_for_disconnected_commands_to_finish
+test_link_client.test_register_describes_the_model
+test_link_client.test_register_invoke_result_and_unpair
+test_link_client.test_register_rejection_never_reports_ready
+test_link_client.test_rejected_registration_is_not_marked_as_registered
+test_link_client.test_request_can_ask_for_a_spoken_reply
+test_link_client.test_send_chat_posts_a_device_attributed_message_on_the_same_session
+test_link_client.test_send_image_refuses_oversized_or_non_image_input_before_sending
+test_link_client.test_stop_ends_the_session
+test_link_client.test_stream_buffer_limit_keeps_control_commands_responsive
+test_link_client.test_subscription_ready_on_headers_and_parses_split_utf8_events
+test_link_client.test_the_session_answers_device_guide_from_the_description
+test_link_client.test_the_session_reads_the_muses_name_once_it_registers
+test_link_client.test_the_websocket_upgrade_uses_the_filtered_tls_context
+test_link_client.test_tts_buffers_a_burst_above_one_megabyte_in_order_for_a_paced_consumer
+test_link_client.test_tts_falls_back_after_404_and_cancels_the_unfinished_response
+test_link_client.test_tts_http_error_has_status_without_exposing_response_body
+test_link_client.test_tts_yields_before_the_response_finishes_and_escapes_message_id
+test_link_client.test_twenty_second_voice_note_uploads_in_bounded_chunks
+test_link_client.test_vm_id_is_escaped_like_encode_uri_component
+test_link_client.test_voice_note_sends_its_message_as_a_text_item_before_the_audio
+test_link_client.test_worker_completion_and_waiter_cancellation_release_slot_once
+test_link_receive.test_ready_consumer_receives_a_burst_larger_than_its_buffer
+test_link_transport.test_noise_connection_omits_compression_and_carries_control_and_chat
+test_muse_api.test_a_200_without_tokens_may_have_rotated
+test_muse_api.test_a_503_wake_reports_its_retry_after
+test_muse_api.test_a_failed_wake_reports_its_status_and_never_raises
+test_muse_api.test_a_limited_wake_reports_its_retry_after
+test_muse_api.test_a_refresh_that_never_reached_the_api_whole_says_so
+test_muse_api.test_a_refresh_with_no_answer_after_it_went_may_have_rotated
+test_muse_api.test_a_rejected_refresh_reports_401
+test_muse_api.test_a_zoneless_http_date_is_gmt_whatever_the_local_zone
+test_muse_api.test_invalid_response_encoding_is_a_retryable_failure
+test_muse_api.test_refresh_never_presents_the_access_token_or_doubles_the_prefix
+test_muse_api.test_refresh_sends_only_the_device_id_without_a_key
+test_muse_api.test_refresh_sends_the_sdk_token
+test_muse_api.test_retry_after_forms
+test_muse_api.test_short_http_body_is_a_retryable_failure
+test_muse_api.test_wake_names_the_vm_with_the_device_token
+test_muse_api.test_which_failed_refreshes_may_have_rotated_the_pair
+test_muse_turn.test_a_lone_surrogate_held_before_the_acknowledgement_reads_like_one_after_it
+test_muse_turn.test_a_reply_whose_pieces_name_only_itself_and_whose_row_answers_another_request_is_never_taken
+test_muse_turn.test_a_transcript_only_reply_named_by_its_canonical_id_reads_its_row
+test_muse_turn.test_a_transcript_only_reply_reads_its_canonical_row
+test_muse_turn.test_a_transcript_reply_leaves_commentary_out
+test_muse_turn.test_a_transcript_reply_never_reads_another_messages_text
+test_muse_turn.test_abandoned_reply_counts_as_done
+test_muse_turn.test_acknowledged_follow_up_completes_on_its_own_replies_not_the_earlier_ones
+test_muse_turn.test_acknowledgement_teaches_an_unknown_session
+test_muse_turn.test_an_unready_row_for_a_done_reply_does_not_answer_a_follow_up
+test_muse_turn.test_busy_agent_holds_the_turn_open_past_the_quiet_period
+test_muse_turn.test_completed_message_reads_its_own_text_from_a_structured_transcript
+test_muse_turn.test_display_text_waits_for_readiness_and_text_after_done_is_ignored
+test_muse_turn.test_events_before_the_acknowledgement_are_held_and_returned_in_order
+test_muse_turn.test_follow_up_without_its_own_reply_stays_open_until_a_later_task_or_long_quiet
+test_muse_turn.test_held_events_and_reply_text_are_bounded
+test_muse_turn.test_linked_status_is_reported_as_sent_and_unlinked_status_only_marks_busy
+test_muse_turn.test_other_chats_requests_and_event_kinds_are_dropped
+test_muse_turn.test_parentless_replies_inside_the_ignore_window_stay_ignored
+test_muse_turn.test_parentless_reply_on_a_shared_chat_is_read_but_not_bound
+test_muse_turn.test_pending_follow_up_holds_a_finished_turn_open_until_its_own_answer
+test_muse_turn.test_replays_of_an_earlier_turn_never_reach_the_next_one
+test_muse_turn.test_replies_show_the_shared_reply_text_vectors
+test_muse_turn.test_reply_and_status_text_lose_control_characters
+test_muse_turn.test_reply_first_seen_answering_another_request_stays_dropped
+test_muse_turn.test_retired_stop_request_and_idle_events_are_replays
+test_muse_turn.test_shared_chat_foreign_parent_overrides_a_known_reply_id
+test_muse_turn.test_shared_chat_parentless_status_keeps_legacy_behavior
+test_muse_turn.test_shared_chat_status_can_reference_a_bound_reply
+test_muse_turn.test_shared_chat_unrelated_status_does_not_change_turn
+test_muse_turn.test_shared_chat_unrelated_status_does_not_release_follow_up
+test_muse_turn.test_shared_chat_unrelated_status_held_before_ack_is_ignored
+test_muse_turn.test_side_chat_pending_follow_up_waits_for_the_follow_up_task
+test_muse_turn.test_side_chat_status_needs_no_parent
+test_muse_turn.test_side_chat_turn_finishes_when_its_last_running_task_does
+test_muse_turn.test_task_finished_after_the_reply_completes_at_once
+test_muse_turn.test_task_finished_before_the_reply_waits_for_late_text
+test_muse_turn.test_transcript_reads_only_assistant_text
+test_muse_turn.test_turn_is_not_complete_before_its_first_acknowledgement
+test_muse_turn.test_unusable_acknowledgement_is_rejected
+test_network.test_current_connection_entry_uses_the_label_without_an_ssid
+test_network.test_nmcli_unescapes_colons_and_backslashes
+test_network.test_reports_the_ssid_on_a_host_networkmanager_does_not_manage
+test_network.test_wireless_interfaces_is_empty_without_sysfs
+test_network.test_wireless_interfaces_reads_sysfs
+test_network.test_wpa_cli_decodes_an_escaped_ssid
+test_network.test_wpa_cli_ignores_an_interface_that_is_not_associated
+test_network.test_wpa_cli_is_not_used_when_nmcli_answers
+test_network.test_wpa_cli_is_skipped_when_the_binary_is_missing
+test_network.test_wpa_cli_survives_a_timeout
+test_network.test_wpa_unescape
+test_network_output.test_connection_entry_survives_undecodable_diagnostics
+test_network_output.test_unreadable_nmcli_output_still_allows_wpa_fallback
+test_network_proxy.test_a_proxy_without_a_port_is_offline_without_connecting
+test_network_proxy.test_a_proxy_without_a_scheme_is_http
+test_network_proxy.test_a_refused_tunnel_is_offline
+test_network_proxy.test_an_unreachable_proxy_is_offline
+test_network_proxy.test_an_unsupported_proxy_is_offline_without_connecting
+test_network_proxy.test_credentials_in_the_proxy_url_are_sent_as_basic_auth
+test_network_proxy.test_no_proxy_sends_the_probe_direct
+test_network_proxy.test_proxy_display_never_shows_credentials
+test_network_proxy.test_the_probe_opens_a_tunnel_through_the_proxy
+test_network_proxy.test_without_a_proxy_the_probe_connects_directly
+test_pair.test_a_blocked_adapter_doesnt_hide_one_still_starting
+test_pair.test_a_blocked_adapter_is_reported_rather_than_one_with_no_advertising_slot
+test_pair.test_a_new_pairing_offers_and_stores_its_node_id
+test_pair.test_a_paired_device_is_left_alone_unless_forced
+test_pair.test_a_pairing_without_a_node_id_is_paired_again
+test_pair.test_a_setup_window_that_closes_unpaired_says_so
+test_pair.test_a_slow_first_probe_does_not_hold_setup_back
+test_pair.test_an_adapter_that_turns_on_opens_setup_whatever_other_radios_are_blocked
+test_pair.test_an_adapter_that_wont_turn_on_says_why_before_setup_opens
+test_pair.test_an_invalid_sdk_token_stops_pairing_before_setup_opens
+test_pair.test_bluetooth_that_wont_turn_on_is_reported_without_probing_the_network
+test_pair.test_completed_setup_reports_paired
+test_pair.test_ctrl_c_while_bluetooth_starts_closes_setup_quietly
+test_pair.test_ctrl_c_while_the_first_probe_runs_closes_setup_quietly
+test_pair.test_no_adapter_says_so
+test_pair.test_pair_prints_nothing_and_hands_the_setup_window_to_the_caller
+test_pair.test_pairing_again_replaces_a_homelink_node_id
+test_pair.test_setup_closed_before_its_shutdown_delay_leaves_nothing_running
+test_pair.test_setup_looks_again_when_the_adapters_it_listed_fail
+test_pair.test_setup_opens_on_an_adapter_still_publishing_its_le_manager
+test_pair.test_setup_opens_on_an_adapter_that_can_serve_it
+test_pair.test_setup_prefers_an_adapter_still_starting_to_one_with_no_advertising_slot
+test_pair.test_setup_probes_the_network_before_it_opens_and_never_on_a_request
+test_pair.test_the_pairing_keeps_the_vm_setup_named
+test_pair.test_the_pairing_remembers_the_sdk_token_it_presented
+test_pair.test_with_no_adapter_advertising_yet_setup_takes_them_in_bluez_order
+test_pairing.test_b64url_decode_rejects_what_the_firmware_rejects
+test_pairing.test_b64url_round_trip_is_unpadded
+test_pairing.test_client_finished_only_counts_as_the_first_record
+test_pairing.test_client_finished_times_out_after_60_seconds
+test_pairing.test_commit_runs_only_for_the_current_provisioning_session
+test_pairing.test_confirmed_session_expires_after_120_seconds
+test_pairing.test_decrypt_without_session_fails
+test_pairing.test_device_info_advertises_community_app_confirmation
+test_pairing.test_device_records_count_up_from_zero
+test_pairing.test_first_record_must_be_exact_client_finished
+test_pairing.test_full_app_confirmed_handshake
+test_pairing.test_hello_produces_the_vector_pairing_ready
+test_pairing.test_hello_rejects_invalid_input
+test_pairing.test_key_schedule_matches_every_vector
+test_pairing.test_malformed_counter_clears_the_session
+test_pairing.test_new_hello_replaces_the_previous_session
+test_pairing.test_pairing_confirmed_carries_the_sdk_token
+test_pairing.test_provisioning_requires_confirmation
+test_pairing.test_replayed_record_clears_the_session
+test_pairing.test_short_tag_clears_the_session
+test_pairing.test_skipped_counter_clears_the_session
+test_pairing.test_stale_generation_cannot_encrypt
+test_pairing.test_tampered_ciphertext_clears_the_session
+test_pairing.test_transcript_matches_every_vector
+test_pairing.test_transcript_rejects_app_policy_for_official_devices
+test_pairing.test_wrong_session_id_clears_the_session
+test_pebble_ring_bridge.test_authorized_transcription_is_forwarded
+test_pebble_ring_bridge.test_bad_content_length_gets_a_400
+test_pebble_ring_bridge.test_empty_transcription_is_rejected
+test_pebble_ring_bridge.test_json_and_plain_text
+test_pebble_ring_bridge.test_multipart_form_fields
+test_pebble_ring_bridge.test_non_ascii_token_is_rejected_not_crashed
+test_pebble_ring_bridge.test_token_sources
+test_pebble_ring_bridge.test_wrong_token_is_rejected
+test_redirect_origin.test_a_bracketed_name_is_never_the_host
+test_redirect_origin.test_a_redirect_chain_stops_after_five_hops
+test_redirect_origin.test_a_redirect_loop_sends_at_most_five_more_requests
+test_redirect_origin.test_a_redirect_never_hands_the_proxy_credential_to_the_api
+test_redirect_origin.test_a_redirect_to_another_origin_never_unpairs_the_device
+test_redirect_origin.test_a_redirect_urllib_cannot_parse_is_a_failure_to_retry
+test_redirect_origin.test_api_requests_use_the_filtered_tls_context
+test_redirect_origin.test_fetch_vms_follows_a_redirect_within_the_origin
+test_redirect_origin.test_fetch_vms_sends_nothing_to_another_origin
+test_redirect_origin.test_same_origin_means_the_same_scheme_host_and_port
+test_redirect_origin.test_the_noise_upgrade_follows_a_redirect_within_the_origin
+test_redirect_origin.test_the_noise_upgrade_follows_at_most_five_redirects
+test_redirect_origin.test_the_noise_upgrade_sends_nothing_to_another_origin
+test_redirect_origin.test_token_refresh_never_turns_into_a_get
+test_redirect_origin.test_token_refresh_repeats_itself_on_a_307_or_308_within_the_origin
+test_redirect_origin.test_token_refresh_sends_nothing_to_another_origin
+test_rtc_srtp.test_known_answers_from_libsrtp
+test_rtc_srtp.test_replayed_and_stale_packets_are_rejected
+test_rtc_srtp.test_rfc3711_key_derivation_vector
+test_rtc_srtp.test_rtcp_interop_with_libsrtp
+test_rtc_srtp.test_rtp_interop_with_libsrtp
+test_rtc_srtp.test_stream_count_is_bounded
+test_rtc_srtp.test_tampering_is_rejected
+test_send_and_wait.test_a_blank_reply_waits_for_text_that_comes_after_the_task_ends
+test_send_and_wait.test_a_message_in_another_chat_does_not_end_the_answer
+test_send_and_wait.test_a_message_sent_from_elsewhere_ends_the_answer_but_not_a_reply_under_way
+test_send_and_wait.test_a_new_side_chat_is_created_by_the_message_then_followed
+test_send_and_wait.test_a_queued_wait_runs_once_the_earlier_one_is_answered
+test_send_and_wait.test_a_repeated_seq_is_dropped
+test_send_and_wait.test_a_reply_chained_to_a_named_reply_counts_too
+test_send_and_wait.test_a_reply_naming_the_message_counts_wherever_it_falls
+test_send_and_wait.test_a_reply_under_way_finishes_by_its_canonical_id_after_a_message_from_elsewhere
+test_send_and_wait.test_a_stalled_transport_cannot_hold_the_caller_past_its_deadline
+test_send_and_wait.test_an_answer_row_below_live_sequence_is_the_reply
+test_send_and_wait.test_an_earlier_answer_still_arriving_is_not_taken_for_this_one
+test_send_and_wait.test_an_earlier_message_event_repeated_mid_answer_does_not_end_it
+test_send_and_wait.test_an_unfinished_message_is_not_an_answer_yet
+test_send_and_wait.test_answer_on_the_main_chat_is_returned_once_muse_finishes
+test_send_and_wait.test_answer_over_the_real_session_and_its_subscription
+test_send_and_wait.test_cli_prints_the_answer
+test_send_and_wait.test_cli_refuses_a_bad_wait_before_sending
+test_send_and_wait.test_existing_side_chat_returns_reply_after_lower_sequence_user_event
+test_send_and_wait.test_local_socket_refuses_a_bad_wait
+test_send_and_wait.test_no_answer_in_time_says_so_after_the_message_was_acknowledged
+test_send_and_wait.test_refused_subscription_sends_nothing
+test_send_and_wait.test_rejected_message_is_returned_as_is
+test_send_and_wait.test_replayed_user_event_does_not_reopen_an_answer_closed_by_another_user
+test_send_and_wait.test_reply_to_another_message_is_not_the_answer
+test_send_and_wait.test_reply_with_lone_surrogates_reads_the_same_before_and_after_ack
+test_send_and_wait.test_several_answer_messages_are_joined_and_controls_removed
+test_send_and_wait.test_subscription_ending_mid_wait_is_reported
+test_send_and_wait.test_task_finished_without_text_is_an_empty_answer
+test_send_and_wait.test_user_sequence_below_live_sequence_opens_the_answer
+test_send_and_wait.test_wait_running_out_mid_answer_returns_what_arrived_as_partial
+test_send_and_wait.test_waits_on_one_chat_take_turns_and_a_queued_one_gives_up_unsent
+test_send_user_msg.test_empty_or_missing_image_is_refused
+test_send_user_msg.test_fifo_is_refused_instead_of_waiting_for_a_writer
+test_send_user_msg.test_image_goes_to_the_service_with_its_type_and_name
+test_send_user_msg.test_non_image_is_refused_before_it_is_read
+test_send_user_msg.test_oversized_image_is_refused_before_it_is_read
+test_server_hosts.test_a_refused_setup_can_be_sent_again_with_the_apps_hosts
+test_server_hosts.test_allowlist
+test_server_hosts.test_custom_hosts_stay_off_in_what_ships
+test_server_hosts.test_custom_hosts_take_any_host_in_setup
+test_server_hosts.test_hosts_come_in_only_with_the_credentials_they_were_sent_with
+test_server_hosts.test_only_1_opts_in
+test_server_hosts.test_setup_ignores_host_fields_that_are_not_text
+test_server_hosts.test_setup_refuses_a_host_before_applying_any
+test_server_hosts.test_the_service_ignores_saved_hosts_it_does_not_allow
+test_server_hosts.test_the_service_keeps_the_apps_hosts_and_defaults
+test_server_hosts.test_voice_call_ignores_saved_hosts_it_does_not_allow
+test_service.test_a_limited_wake_waits_its_retry_after_else_backs_off
+test_service.test_a_message_waiting_to_go_never_goes_to_an_owner_who_left_meanwhile
+test_service.test_a_pairing_changed_while_its_token_refreshes_is_read_without_waiting
+test_service.test_a_pairing_read_failing_after_the_answer_keeps_its_limit
+test_service.test_a_pairing_removed_or_replaced_ends_the_session_and_routing_at_once
+test_service.test_a_pairing_replaced_while_its_vms_are_fetched_is_never_connected_with
+test_service.test_a_pairing_replaced_while_the_old_one_s_lookup_fails_connects_without_waiting
+test_service.test_a_rotation_never_brings_back_a_pairing_changed_meanwhile
+test_service.test_a_session_names_a_vm_listed_without_an_id_by_its_url
+test_service.test_a_start_with_an_sdk_token_keeps_a_fresh_token
+test_service.test_a_start_without_an_sdk_token_keeps_a_fresh_token
+test_service.test_a_subclass_runs_its_own_device_and_work_on_the_service_session
+test_service.test_a_token_changed_since_pairing_says_to_pair_again_once
+test_service.test_a_token_refresh_names_and_keeps_the_paired_node_id
+test_service.test_a_token_rotation_keeps_the_pairings_owner
+test_service.test_a_vm_that_was_reached_is_not_woken
+test_service.test_a_wake_cancelled_at_stop_is_never_sent
+test_service.test_a_wake_stopped_while_its_pairing_is_checked_is_never_sent
+test_service.test_age_based_refresh_keeps_pairing_and_observes_retry_cooldown
+test_service.test_an_invalid_description_fails_before_any_request
+test_service.test_an_unpair_heard_late_keeps_a_new_pairing
+test_service.test_an_unreachable_vm_is_woken_at_most_once_per_interval
+test_service.test_api_root_uses_api_url_v2_or_the_muse_api
+test_service.test_backoff_stays_at_the_ceiling_through_a_long_outage
+test_service.test_cancelling_a_service_does_not_reconnect
+test_service.test_forced_refresh_failure_keeps_revocation_distinct_from_transient_failure
+test_service.test_healthy_session_resets_rejection_backoff
+test_service.test_local_clients_can_ask_for_the_muses_name
+test_service.test_local_message_can_carry_a_picture
+test_service.test_local_message_can_target_a_side_chat
+test_service.test_local_message_fails_cleanly_when_not_connected
+test_service.test_local_message_is_forwarded_to_the_live_session
+test_service.test_local_message_must_be_non_empty_text
+test_service.test_local_request_over_the_line_limit_gets_a_json_error
+test_service.test_no_wake_goes_for_a_pairing_replaced_meanwhile
+test_service.test_no_wake_storm_behind_an_unreachable_edge
+test_service.test_output_shows_no_sdk_token_characters
+test_service.test_reconnect_delay_depends_on_registered_uptime
+test_service.test_reconnected_sessions_share_command_slots
+test_service.test_repeated_rejection_backoff_is_bounded_in_the_run_loop
+test_service.test_repeated_rejections_after_successful_refresh_are_paced
+test_service.test_select_vm_without_a_default_takes_the_first
+test_service.test_service_waits_for_repaired_pairing
+test_service.test_stop_interrupts_the_healthy_reconnect_delay
+test_service.test_stop_wakes_the_real_rejection_delay_without_more_api_calls
+test_service.test_temporary_token_rejection_retries_immediately_with_the_saved_token
+test_service.test_the_reconnect_backoff_does_not_wait_for_the_wake
+test_service.test_the_service_connects_to_the_vm_setup_named
+test_service.test_the_service_describes_the_linux_client_with_its_guide
+test_service.test_the_service_refuses_a_model_muse_would_not_take
+test_service.test_the_service_registers_with_the_pairings_node_id
+test_service.test_the_service_sizes_drop_ins_with_its_own_model_and_guide
+test_service.test_the_token_pairing_used_or_an_older_pairing_says_nothing
+test_service.test_the_vm_chosen_and_its_session_id_match_the_esp32
+test_service.test_wake_holds_are_each_vms_and_a_late_refusal_holds_nothing_off
+test_service.test_wake_jitter_spreads_every_wait_up_to_a_quarter
+test_service.test_wake_limits_and_holds_are_the_owners_who_got_them
+test_spoken_turns.test_spoken_device_hint_applies_only_to_the_requested_turn
+test_stream_close.test_body_queued_before_eof_finishes_but_new_producers_are_rejected
+test_stream_close.test_cancellation_after_encryption_fails_session_closed
+test_stream_close.test_cancelled_close_is_retryable_and_keeps_request_registered
+test_stream_close.test_cancelled_eof_intent_still_requires_reset
+test_stream_close.test_eof_retry_and_concurrent_half_close_publish_once
+test_stream_close.test_queued_body_cannot_publish_after_close_intent
+test_streaming.test_app_id_int64_boundaries
+test_streaming.test_data_received_before_a_stream_fails_is_still_read
+test_streaming.test_disconnect_fails_stream_reader_and_cleans_requests
+test_streaming.test_duplex_fragmented_ndjson_and_independent_upload_eof
+test_streaming.test_invalid_app_id_cannot_inject_query
+test_streaming.test_ndjson_rejects_malformed_truncated_and_oversized_records
+test_streaming.test_stream_failure_is_bounded_and_does_not_block_other_requests
+test_terminal_chat.test_an_answer_row_below_live_sequence_is_shown
+test_terminal_chat.test_chat_errors_from_muse_cannot_reach_the_terminal_raw
+test_terminal_chat.test_cli_chat_never_reads_pairing
+test_terminal_chat.test_ctrl_c_cancels_the_chat_so_cleanup_runs
+test_terminal_chat.test_event_write_timeout_ends_the_subscription_when_the_upstream_close_stalls
+test_terminal_chat.test_follow_ups_are_ordered_and_progress_is_shown
+test_terminal_chat.test_live_replies_deduplicate_sequences_and_bound_storage
+test_terminal_chat.test_live_replies_include_phone_activity_and_final_corrections
+test_terminal_chat.test_live_replies_keep_their_order_apart_from_user_events
+test_terminal_chat.test_live_replies_show_the_shared_reply_text_vectors
+test_terminal_chat.test_live_users_bound_text_storage_and_sequences
+test_terminal_chat.test_live_users_include_remote_messages_and_suppress_local_echoes_by_id
+test_terminal_chat.test_live_users_read_the_text_field_too
+test_terminal_chat.test_lone_surrogates_cannot_reach_the_terminal_as_raw_bytes
+test_terminal_chat.test_other_commands_never_load_the_terminal_ui
+test_terminal_chat.test_pending_queue_is_bounded_and_exit_reports_unsent
+test_terminal_chat.test_plain_mode_restores_blocking_stdin
+test_terminal_chat.test_plain_output_strips_status_controls_and_relabels_interrupted_replies
+test_terminal_chat.test_rejected_terminal_send_is_reported_and_connections_close
+test_terminal_chat.test_repl_uses_service_transport_and_receives_before_ack
+test_terminal_chat.test_slow_local_reader_releases_upstream
+test_terminal_chat.test_streaming_during_an_unacknowledged_follow_up_keeps_the_chat_open
+test_terminal_chat.test_subscription_cleanup_is_bounded_when_the_upstream_close_stalls
+test_terminal_chat.test_subscription_disconnect_releases_upstream
+test_terminal_chat.test_subscription_errors_are_typed
+test_terminal_chat.test_subscription_failure_ends_client_without_resending
+test_terminal_chat.test_subscription_ready_precedes_an_event_arriving_with_headers
+test_terminal_chat.test_unfinished_turn_stops_tracking_but_keeps_the_chat_open
+test_terminal_chat_ui.test_clear_removes_transcript_and_resets_scroll_without_interrupting_reply
+test_terminal_chat_ui.test_draft_grows_to_six_rows_and_shrinks_after_submission
+test_terminal_chat_ui.test_draft_survives_async_progress
+test_terminal_chat_ui.test_editing_across_wrapped_rows_preserves_message
+test_terminal_chat_ui.test_editor_bounds_utf8_bytes
+test_terminal_chat_ui.test_editor_unicode_delete_and_exit
+test_terminal_chat_ui.test_full_width_and_unicode_draft_cursor
+test_terminal_chat_ui.test_message_continuations_align_after_labels_on_resize
+test_terminal_chat_ui.test_missing_wheel_constants_preserve_keyboard_support
+test_terminal_chat_ui.test_mouse_errors_leave_keyboard_scrolling_available
+test_terminal_chat_ui.test_mouse_mask_is_restored_on_exit
+test_terminal_chat_ui.test_mouse_wheel_scrolls_transcript_and_preserves_draft
+test_terminal_chat_ui.test_plain_clear_uses_terminal_controls_only_for_capable_terminals
+test_terminal_chat_ui.test_real_terminal_chat_restores_echo_and_line_input
+test_terminal_chat_ui.test_scrolling_resize_and_bounded_transcript
+test_terminal_chat_ui.test_speaker_colors_use_terminal_background
+test_terminal_chat_ui.test_status_and_reply_updates_preserve_draft_and_transcript
+test_terminal_chat_ui.test_tall_draft_scrolls_vertically_with_cursor_and_resize
+test_terminal_chat_ui.test_transcript_wraps_words_and_preserves_hanging_indent
+test_terminal_chat_ui.test_wrap_counts_wide_and_combining_characters
+test_terminal_chat_ui.test_wrap_prefers_whole_words
+test_tls.test_a_directory_that_cant_be_listed_makes_the_store_unreadable
+test_tls.test_a_hashed_file_that_doesnt_load_makes_the_store_unreadable
+test_tls.test_a_reissued_certificate_for_a_distrusted_key_is_recognised
+test_tls.test_a_store_with_only_retired_roots_is_safe_to_use
+test_tls.test_an_openssl_store_the_check_cant_read_makes_the_store_unreadable
+test_tls.test_check_trust_store_reads_every_directory_ssl_cert_dir_lists
+test_tls.test_check_trust_store_reads_the_ca_file_and_the_hashed_files
+test_tls.test_check_trust_store_tells_a_clean_store_from_an_unreadable_one
+test_tls.test_commands_that_connect_refuse_to_start_on_an_unsafe_trust_store
+test_tls.test_only_compromised_roots_are_a_problem
+test_tls.test_pairing_checks_the_trust_store_before_opening_setup
+test_tls.test_the_client_context_connects_despite_retired_roots_but_not_compromised_ones
+test_tls.test_the_client_context_is_the_system_trust_store
+test_tls.test_the_client_context_refuses_an_unsafe_trust_store
+test_tls.test_the_client_context_warns_once_about_retired_roots
+test_tls.test_the_service_checks_the_trust_store_before_connecting
+test_tls.test_the_table_matches_the_published_roots
+test_token_rotation.test_a_cancelled_service_still_saves_the_rotation_it_started
+test_token_rotation.test_a_failed_write_leaves_the_old_pairing_whole
+test_token_rotation.test_a_kill_mid_write_leaves_the_old_or_the_new_pairing_whole
+test_token_rotation.test_a_new_pairing_put_in_place_stays_when_only_its_directory_sync_fails
+test_token_rotation.test_a_refusal_after_a_cut_rotation_holds_the_pairing_and_the_device_is_unpaired
+test_token_rotation.test_a_refusal_after_a_cut_rotation_unpairs_even_when_its_record_cannot_be_written
+test_token_rotation.test_a_refusal_with_no_rotation_cut_short_still_ends_the_pairing
+test_token_rotation.test_a_rotation_that_cannot_journal_does_not_start
+test_token_rotation.test_a_save_syncs_the_file_then_its_directory_after_the_rename
+test_token_rotation.test_a_stop_never_waits_past_its_bound_and_keeps_the_saved_pair_whole
+test_token_rotation.test_a_stop_waits_for_the_rotation_under_way_and_ends_without_more_requests
+test_token_rotation.test_after_a_cut_rotation_the_next_start_presents_its_token_once_and_the_server_takes_it
+test_token_rotation.test_an_unanswered_rotation_is_not_sent_again_at_once
+test_token_rotation.test_an_unpair_or_a_new_pairing_removes_a_held_pairing
+test_token_rotation.test_hold_leaves_a_pairing_made_meanwhile
+test_token_rotation.test_no_token_reaches_the_log
+test_token_rotation.test_sigterm_mid_rotation_keeps_the_pairing
+test_token_rotation.test_sigterm_with_a_hung_rotation_exits_within_the_bound
+test_video_call.test_a_recording_that_cannot_be_written_ends_the_call
+test_video_call.test_a_second_keyframe_is_requested_after_video_starts
+test_video_call.test_a_video_call_ends_once_its_pairing_is_gone_even_while_its_microphone_is_quiet
+test_video_call.test_cleanup_outcome_is_recorded_under_an_earlier_failure
+test_video_call.test_h264_depacketizer_caps_unit_size
+test_video_call.test_h264_depacketizer_waits_for_a_keyframe_and_drops_broken_units
+test_video_call.test_h264_fragment_edge_cases_request_a_keyframe
+test_video_call.test_join_offer_has_the_fields_the_server_requires
+test_video_call.test_join_offer_without_thread_and_audio_only
+test_video_call.test_join_response_is_decoded
+test_video_call.test_join_response_parser_rejects_oversized_containers
+test_video_call.test_live_playback_is_paced_in_device_sized_frames
+test_video_call.test_malformed_sps_has_no_size
+test_video_call.test_media_is_lost_when_consent_checks_go_unanswered
+test_video_call.test_media_session_connects_and_receives_video
+test_video_call.test_media_session_fails_cleanly_without_a_reachable_endpoint
+test_video_call.test_media_session_ignores_reports_reflections_and_late_audio
+test_video_call.test_missing_libopus_admits_no_call
+test_video_call.test_queued_wake_word_capture_is_paced_not_burst
+test_video_call.test_quiet_frames_from_muse_do_not_mute_the_microphone
+test_video_call.test_quiet_live_microphone_lets_the_idle_timer_fire
+test_video_call.test_refused_join_fails_fast
+test_video_call.test_stale_check_responses_are_not_consent
+test_video_call.test_stun_check_is_authenticated_and_fingerprinted
+test_video_call.test_unacknowledged_end_call_is_an_error
+test_video_call.test_video_call_ends_the_call_when_media_never_connects
+test_video_call.test_video_call_signals_over_noise_and_streams_media
+test_video_call.test_video_stream_starts_at_a_keyframe_and_resyncs_after_overflow
+test_voice_audio.test_capture_falls_back_to_48k_independently_of_playback
+test_voice_audio.test_capture_prefers_native_24k
+test_voice_audio.test_capture_rejects_microphone_without_24k_or_48k
+test_voice_audio.test_decimator_ignores_chunk_boundaries
+test_voice_audio.test_decimator_output_is_clamped_to_pcm16
+test_voice_audio.test_decimator_passes_speech_band_and_rejects_aliases
+test_voice_audio.test_flush_clears_48k_interpolation_history
+test_voice_audio.test_fragmented_playback_is_byte_bounded_and_flushable
+test_voice_audio.test_initialization_failure_closes_opened_streams
+test_voice_audio.test_partial_pcm_fragments_fill_callback_and_preserve_remainder
+test_voice_audio.test_playback_declares_its_room_and_what_it_holds
+test_voice_audio.test_playback_falls_back_to_48k_with_interpolation
+test_voice_audio.test_playback_interpolation_is_continuous_across_callbacks
+test_voice_audio.test_playback_preserves_pcm
+test_voice_audio.test_playback_rejects_speaker_without_24k_or_48k
+test_voice_audio.test_resampled_capture_yields_24k_frames
+test_voice_audio.test_split_streams_for_native_capture_and_resampled_playback
+test_voice_call.test_a_gadget_with_a_screen_leaves_it_out_of_admission
+test_voice_call.test_actual_noise_duplex_wav_audio_and_cancelled_response_is_not_call_end
+test_voice_call.test_cancellation_during_cleanup_after_a_failure_is_recorded
+test_voice_call.test_hangup_on_errors_and_cancellation_preserves_original_failure
+test_voice_call.test_hold_gates_input_and_speech_start_flushes_playback
+test_voice_call.test_malformed_or_oversized_audio_is_rejected_before_playback
+test_voice_call.test_missing_readiness_times_out_without_audio_and_still_hangs_up
+test_voice_call.test_overall_deadline_ends_an_active_call
+test_voice_call.test_repeated_cancellation_during_source_finalizer_still_ends_call
+test_voice_call.test_silent_keepalives_neither_gate_mic_nor_extend_idle
+test_voice_call.test_speech_after_the_preroll_satisfies_the_speech_timeout
+test_voice_call.test_speech_timeout_ends_a_call_nobody_speaks_in
+test_voice_call.test_stream_fenced_stop_drains_audio_and_handles_control_once
+test_voice_call.test_the_wake_words_preroll_and_server_vad_dont_count_as_speech
+test_voice_call.test_voice_only_transport_preserves_running_service_for_same_identity
+test_voice_call.test_wav_output_cannot_truncate_hardlinked_input
+test_voice_cli.test_a_call_sends_nothing_more_once_its_pairing_is_gone
+test_voice_cli.test_a_video_call_sends_no_more_audio_once_its_pairing_is_gone
+test_voice_cli.test_cli_does_not_fall_back_to_default_vm
+test_voice_cli.test_cli_refuses_a_pairing_without_a_node_id
+test_voice_cli.test_cli_refuses_video_outputs_that_would_destroy_audio_or_cannot_run
+test_voice_cli.test_cli_rejects_mic_stats_for_video
+test_voice_cli.test_cli_reports_a_missing_video_player_before_calling
+test_voice_cli.test_cli_reports_missing_libopus_before_calling
+test_voice_cli.test_cli_uses_host_pairing_exact_vm_and_noise_upgrade_app_id
+test_voice_cli.test_cli_video_call_signals_over_noise_and_writes_h264
+test_voice_endpointing.test_automatic_endpointing_preserves_caller_item_and_actual_playback
+test_voice_endpointing.test_unlinked_committed_item_cannot_alias_current_speech
+test_voice_events.test_a_barge_in_counts_what_played_even_when_playback_is_late
+test_voice_events.test_a_barge_in_flush_failure_after_the_call_ended_is_raised_to_the_caller
+test_voice_events.test_a_barge_in_flush_failure_at_any_moment_as_the_call_ends_is_raised_exactly_once
+test_voice_events.test_a_barge_in_flush_failure_next_to_hangup_is_not_lost
+test_voice_events.test_a_barge_in_that_finds_the_speaker_stopped_fails_the_call
+test_voice_events.test_a_dead_device_still_fails_the_call_when_every_wake_is_late
+test_voice_events.test_a_dead_device_with_keepalives_fails_promptly_when_every_wake_is_late
+test_voice_events.test_a_declared_room_under_two_frames_is_paced_as_undeclared
+test_voice_events.test_a_device_that_pulls_eight_frames_at_once_stays_fed
+test_voice_events.test_a_device_that_stops_after_the_last_write_fails_the_call
+test_voice_events.test_a_device_that_stops_pulling_still_lets_an_idle_call_end
+test_voice_events.test_a_dropped_foreign_reply_does_not_silence_the_words_of_the_reply_still_playing
+test_voice_events.test_a_dropped_streams_trailing_silence_keeps_a_later_replys_held_words
+test_voice_events.test_a_finished_reply_does_not_keep_its_turn_through_a_nothing_pending_settlement
+test_voice_events.test_a_flush_lets_a_declared_output_take_the_next_reply_at_once
+test_voice_events.test_a_held_reply_dropped_for_another_callers_turn_says_nothing
+test_voice_events.test_a_late_foreign_turn_keeps_the_words_of_the_confirmed_reply_still_playing
+test_voice_events.test_a_late_wake_never_overfills_an_output_that_holds_80_ms
+test_voice_events.test_a_nothing_pending_settlement_retires_turns_it_does_not_name_except_one_awaiting_its_reply
+test_voice_events.test_a_provider_that_replaces_a_held_one_in_the_same_response_keeps_its_words
+test_voice_events.test_a_quiet_tail_on_a_stopped_speaker_fails_the_drain_before_an_idle_timeout
+test_voice_events.test_a_replayed_older_turn_does_not_become_the_turn_awaiting_its_reply
+test_voice_events.test_a_reply_dropped_for_a_late_foreign_turn_does_not_silence_the_next_reply
+test_voice_events.test_a_response_that_can_still_play_keeps_its_offset_past_the_id_bound
+test_voice_events.test_a_short_idle_timeout_waits_for_a_slow_device_while_playback_is_late
+test_voice_events.test_a_short_idle_timeout_waits_for_queued_audio_to_play
+test_voice_events.test_a_short_reply_at_call_end_plays_on_a_device_that_starts_late
+test_voice_events.test_a_stalled_loop_catches_up_only_as_far_as_a_bounded_output_holds
+test_voice_events.test_a_whole_board_freeze_does_not_end_the_call_on_a_full_output
+test_voice_events.test_an_interrupted_reply_counts_as_activity_until_the_interruption
+test_voice_events.test_an_output_that_holds_two_frames_gets_them_no_faster_than_it_plays
+test_voice_events.test_an_output_that_prebuffers_is_fed_at_the_clock_until_it_plays
+test_voice_events.test_an_output_whose_room_cannot_be_read_is_paced_as_undeclared
+test_voice_events.test_an_output_with_room_for_its_pull_is_never_overfilled
+test_voice_events.test_an_output_with_room_for_one_frame_is_never_overfilled
+test_voice_events.test_an_unsigned_write_count_paces_like_an_int
+test_voice_events.test_audio_announced_before_a_callback_failure_is_reported_flushed
+test_voice_events.test_audio_deltas_shorter_or_longer_than_a_frame_keep_a_frame_callback_fed
+test_voice_events.test_audio_discarded_by_a_failing_output_flush_is_still_reported_flushed
+test_voice_events.test_audio_keeps_the_response_it_started_in_when_the_next_response_opens
+test_voice_events.test_audio_only_call_builds_no_events
+test_voice_events.test_audio_only_call_ignores_output_flush_return_value
+test_voice_events.test_barge_in_callback_failure_cancels_response_and_ends_call
+test_voice_events.test_barge_in_failure_is_logged_when_shutdown_raises_another_error
+test_voice_events.test_barge_in_keeps_written_wav_audio_without_reporting_it_flushed
+test_voice_events.test_barge_in_routes_every_flush_failure_through_run
+test_voice_events.test_barge_in_silences_the_words_of_the_reply_it_cuts_before_its_audio
+test_voice_events.test_call_keeps_five_seconds_of_held_pcm_with_transcripts
+test_voice_events.test_caller_speech_drops_only_the_words_of_the_reply_it_cuts
+test_voice_events.test_caller_speech_flushes_delivered_audio_and_drops_the_rest_of_the_reply
+test_voice_events.test_empty_transcript_deltas_are_neither_held_nor_delivered
+test_voice_events.test_events_follow_a_reply_and_audio_offsets_count_samples_per_response
+test_voice_events.test_final_speech_plays_in_full_though_every_sleep_wakes_late
+test_voice_events.test_flushing_a_stalled_device_doesnt_restart_the_idle_timeout
+test_voice_events.test_held_fragments_play_as_whole_frames
+test_voice_events.test_held_reply_words_and_audio_are_delivered_when_its_turn_confirms_it
+test_voice_events.test_held_surrogates_survive_provider_replacement
+test_voice_events.test_held_transcript_does_not_turn_zero_keepalives_into_reply_audio
+test_voice_events.test_held_words_between_frame_boundaries_split_the_reply_where_they_fall
+test_voice_events.test_held_words_have_their_own_byte_and_count_bounds
+test_voice_events.test_held_words_of_a_reply_whose_only_audio_was_replaced_are_dropped
+test_voice_events.test_held_words_of_a_reply_without_audio_survive_another_replys_drop
+test_voice_events.test_held_words_of_an_unnamed_reply_are_dropped_with_its_replaced_audio
+test_voice_events.test_many_held_fragments_within_the_byte_limit_still_play
+test_voice_events.test_microphone_settling_tail_is_not_reported_as_flushed_audio
+test_voice_events.test_mixed_chunks_after_a_stall_never_overfill_an_output_that_holds_80_ms
+test_voice_events.test_next_slot_keeps_the_schedule_until_a_frame_is_late
+test_voice_events.test_observer_cancellation_while_shutdown_flushes_still_ends_the_call
+test_voice_events.test_only_integral_output_flush_counts_report_discarded_audio
+test_voice_events.test_only_integral_output_write_counts_track_queued_audio
+test_voice_events.test_only_plain_handoff_counts_change_working
+test_voice_events.test_only_suppression_of_the_current_input_is_reported_once
+test_voice_events.test_playback_flush_names_queued_quiet_audio
+test_voice_events.test_playback_flush_tracks_delayed_live_audio_callbacks
+test_voice_events.test_playback_keeps_a_declared_output_fed_without_overfilling_it
+test_voice_events.test_queued_audio_kept_through_a_failing_flush_is_reported_when_discarded
+test_voice_events.test_rejected_playback_is_reported_as_flushed_when_run_ends
+test_voice_events.test_replacement_of_a_held_reply_keeps_the_new_responses_transcript
+test_voice_events.test_the_hangup_drain_waits_for_a_full_queue_after_what_the_output_holds
+test_voice_events.test_the_hangup_drain_waits_for_quiet_frames_the_output_still_holds
+test_voice_events.test_the_mic_reopens_one_settle_after_a_reply_finishes_playing
+test_voice_events.test_the_mic_reopens_promptly_after_a_whole_loop_stall
+test_voice_events.test_undeclared_output_playing_until_tracks_last_audible_write
+test_voice_events.test_unidentified_responses_and_legacy_audio_report_no_id
+test_voice_events.test_words_of_a_reply_dropped_for_another_callers_turn_stay_dropped_after_the_callers_turn
+test_voice_events.test_words_play_with_a_continuation_that_replaces_the_confirmed_reply
+test_voice_events.test_working_stops_at_a_spoken_approval_boundary_until_the_next_caller_turn
+test_voice_events.test_zero_keepalive_binds_provider_to_the_response_open_at_first_audio
+test_voice_gate.test_barge_in_does_not_cancel_unknown_or_completed_mapper_response
+test_voice_gate.test_conflicting_active_turn_identity_is_rejected_before_gate_admission
+test_voice_gate.test_continuation_and_foreign_lineage_are_separated
+test_voice_gate.test_foreign_turn_drops_unconfirmed_prefix_but_not_proven_current_reply
+test_voice_gate.test_ids_are_bounded_for_whole_call_without_eviction
+test_voice_gate.test_interrupted_ids_never_reopen_and_pending_prefix_is_confirmed
+test_voice_gate.test_mapper_response_tracking_is_separate_and_only_matching_done_closes_it
+test_voice_gate.test_missing_lineage_and_provider_identity_cannot_unmute
+test_voice_gate.test_old_speech_start_and_input_suppression_cannot_reselect_old_caller
+test_voice_gate.test_real_call_drops_trailing_provider_audio_and_keeps_next_reply_prefix
+test_voice_gate.test_reply_gate_overflow_explicitly_ends_call
+test_voice_input_fence.test_paced_upload_after_a_send_lock_wait_does_not_bunch_up
+test_voice_input_fence.test_queued_microphone_is_rechecked_under_send_lock
+test_voice_lifecycle.test_acknowledged_end_call_survives_slow_media_eof_by_reset
+test_voice_lifecycle.test_active_work_cannot_bypass_overall_deadline
+test_voice_lifecycle.test_missing_end_call_ack_is_still_a_failure
+test_voice_lifecycle.test_operation_errors_keep_media_and_input_open
+test_voice_lifecycle.test_pre_readiness_errors_remain_fatal
+test_voice_lifecycle.test_silent_work_survives_idle_and_old_settlement_cannot_clear_new_work
+test_voice_lineage.test_lifecycle_and_gate_share_utf8_byte_and_nul_identity_bounds
+test_voice_lineage.test_more_than_64_settled_aliases_preserve_lineage
+test_voice_lineage.test_settled_lineage_bound_fails_closed_without_forgetting_ids
+test_voice_lineage.test_settled_submission_cannot_be_relabelled_to_unlock_waiting_pcm
+test_voice_lineage.test_valid_multibyte_identities_and_replays_keep_the_same_lineage
+test_voice_lineage.test_valid_settled_replays_still_block_foreign_lineage_and_confirm_current_aliases
+test_voice_quiet_input.test_eof_quiet_frames_respect_gates_and_cancellation
+test_voice_quiet_input.test_eof_silence_does_not_renew_call_deadlines
+test_voice_quiet_input.test_finite_input_keeps_paced_silence_for_endpointing
+test_voice_quiet_input.test_mic_stats_count_samples_and_distinguish_the_speech_tail
+test_voice_quiet_input.test_threshold_quiet_is_replaced_with_pcm_without_manual_commits
+test_voice_startup.test_fragmented_zero_keepalive_before_ready_does_not_activate_audio
+test_voice_startup.test_startup_keepalives_do_not_renew_deadlines
+test_voice_startup.test_startup_silence_exception_does_not_weaken_validation
+test_voice_transport.test_all_request_types_wait_for_lock_before_advancing_noise
+test_voice_transport.test_cancelled_duplex_send_closes_cipher_and_fails_chat_consumer
+test_voice_transport.test_voice_transport_is_one_shot_even_after_handshake_failure
+test_wakeword_catch_up.test_backlog_after_a_wake_drains_in_order
+test_wakeword_check.test_a_library_that_cannot_run_is_an_actionable_failure
+test_wakeword_check.test_audio_dependencies_checked_without_importing_or_opening_audio
+test_wakeword_check.test_check_runs_the_detector_and_passes_only_a_consistent_one
+test_wakeword_check.test_checker_command_emits_structured_success_and_failure
+test_wakeword_cli.test_a_wake_started_video_call_keeps_its_idle_timer
+test_wakeword_cli.test_backlog_recovery_needs_a_clean_hang_up
+test_wakeword_cli.test_capture_backlog_fails_that_call_and_keeps_live_listening
+test_wakeword_cli.test_interrupt_during_call_teardown_stops_live_listening
+test_wakeword_cli.test_invalid_wake_options_are_rejected_before_audio_or_credentials
+test_wakeword_cli.test_live_rearms_after_call_cleanup_and_reads_rotated_pairing
+test_wakeword_cli.test_live_wake_loop_keeps_only_the_current_call
+test_wakeword_cli.test_no_wake_means_no_vm_lookup_or_voice_admission
+test_wakeword_cli.test_run_service_never_loads_capture_or_the_wake_word
+test_wakeword_cli.test_wake_admits_existing_noise_voice_call_with_original_rate_preroll
+test_wakeword_cli.test_wake_wait_timeout_closes_capture_without_network
+test_wakeword_esp32_sync.test_registry_pins_match_the_firmware
+test_wakeword_esp32_sync.test_shipped_metadata_has_no_local_paths
+test_wakeword_input.test_cancellation_closes_waiting_capture
+test_wakeword_input.test_detector_failure_does_not_admit_a_call
+test_wakeword_input.test_eof_without_wake_and_malformed_capture_fail_closed
+test_wakeword_input.test_live_startup_backlog_is_bounded_and_wav_backpressure_preserves_audio
+test_wakeword_input.test_no_audio_is_admitted_before_detection_and_preroll_is_original_pcm
+test_wakeword_input.test_resampling_preserves_speech_band_and_filters_aliasing
+test_wakeword_input.test_resampling_rate_chunk_parity_and_reset
+test_wakeword_setup.test_a_supplied_library_skips_the_build
+test_wakeword_setup.test_build_never_deletes_what_is_already_in_its_output
+test_wakeword_setup.test_dry_run_creates_nothing_and_never_opens_audio_or_services
+test_wakeword_setup.test_existing_environment_and_missing_inputs_are_refused_first
+test_wakeword_setup.test_help_and_unknown_options
+test_wakeword_setup.test_install_builds_then_checks_with_that_library
+tls.TrustStoreError:
+tls.check_trust_store()
+tls.client_context()
+tls.distrusted_name(der: bytes)
+tls.trust_store_problem()
+tls.trust_store_warning()
+video_call.CallRejected:
+video_call.VideoCall.__init__(self, session, *, device_id: str, video_output, thread_id: str | None=None, half_duplex: bool=True, mic_threshold: int=0, idle_timeout: float=45, overall_timeout: float=300, ready_timeout: float=READY_TIMEOUT_S, cleanup_timeout: float=10, media_timeout: float=10)
+video_call.VideoCall.run(self, source, output, *, realtime_input: bool=False)
+video_call.VideoCall.summary(self)
+video_call.VideoCall:
+voice_audio.LiveAudio.__init__(self)
+voice_audio.LiveAudio.close(self)
+voice_audio.LiveAudio.flush(self)
+voice_audio.LiveAudio.frames(self)
+voice_audio.LiveAudio.queued_bytes(self)
+voice_audio.LiveAudio.write(self, pcm: bytes)
+voice_audio.LiveAudio:
+voice_audio.Pcm48To24.__init__(self)
+voice_audio.Pcm48To24.feed(self, pcm: bytes)
+voice_audio.Pcm48To24:
+voice_audio.WavAudio.__init__(self, input_path, output_path)
+voice_audio.WavAudio.close(self)
+voice_audio.WavAudio.flush(self)
+voice_audio.WavAudio.frames(self)
+voice_audio.WavAudio.write(self, pcm: bytes)
+voice_audio.WavAudio:
+voice_call conversation.item.added
+voice_call hatch.voice.call.start
+voice_call hatch.voice.capability.offer
+voice_call hatch.voice.input_suppressed
+voice_call hatch.voice.session
+voice_call hatch.voice.switch_input_hold
+voice_call hatch.voice.turn_settled
+voice_call hatch.voice.turn_started
+voice_call input_audio_buffer.append
+voice_call input_audio_buffer.commit
+voice_call input_audio_buffer.speech_started
+voice_call response.audio.delta
+voice_call response.cancel
+voice_call response.completed
+voice_call response.created
+voice_call response.done
+voice_call response.output_audio.delta
+voice_call response.output_audio_transcript.delta
+voice_call response.output_audio_transcript.done
+voice_call.AudioChunk: response_id, offset, pcm
+voice_call.InputSuppressed:
+voice_call.MicStats.muted_fraction(self)
+voice_call.MicStats.muted_seconds(self)
+voice_call.MicStats.sent_seconds(self)
+voice_call.MicStats: sent_samples, muted_samples, below_threshold_frames
+voice_call.PlaybackFlushed: response_ids
+voice_call.ResponseDone: response_id, status
+voice_call.ResponseStarted: response_id
+voice_call.TranscriptDelta: response_id, text
+voice_call.TranscriptDone: response_id, text
+voice_call.VoiceCall.__init__(self, session, *, device_id: str, thread_id: str | None=None, half_duplex: bool=True, mic_threshold: int=0, idle_timeout: float=45, overall_timeout: float=300, ready_timeout: float=READY_TIMEOUT_S, cleanup_timeout: float=10, speech_timeout: float | None=None, speech_after_bytes: int=0, on_event: Optional[Callable[[VoiceEvent], None]]=None, screen: bool=False, collect_mic_stats: bool=False)
+voice_call.VoiceCall.barge_in(self)
+voice_call.VoiceCall.run(self, source, output, *, realtime_input: bool=False)
+voice_call.VoiceCall:
+voice_call.Working: working
+voice_call.audio_from_event(event: dict)
+voice_call.next_slot(slot: float, started: float, sent: float, duration: float)
+voice_call.pcm_rms(pcm: bytes)
+voice_call.positive_seconds(value)
+voice_gate hatch.voice.input_suppressed
+voice_gate hatch.voice.turn_started
+voice_gate input_audio_buffer.speech_started
+voice_gate response.completed
+voice_gate response.created
+voice_gate response.done
+voice_gate.ReplyGate.__init__(self)
+voice_gate.ReplyGate.audio(self, event)
+voice_gate.ReplyGate.event(self, event)
+voice_gate.ReplyGate.holding(self)
+voice_gate.ReplyGate.interrupt(self, item=None)
+voice_gate.ReplyGate.playing(self)
+voice_gate.ReplyGate.take_flush(self)
+voice_gate.ReplyGate.waiting(self)
+voice_gate.ReplyGate.words(self)
+voice_gate.ReplyGate:
+voice_gate.identifier(value)
+voice_gate.provider_id(event)
+voice_video --no-cache
+voice_video --really-quiet
+voice_video --untimed
+voice_video.VideoOutputs.__init__(self, outputs: list)
+voice_video.VideoOutputs.close(self)
+voice_video.VideoOutputs.dropped(self)
+voice_video.VideoOutputs.needs_keyframe(self)
+voice_video.VideoOutputs.write_unit(self, unit: bytes)
+voice_video.VideoOutputs:
+voice_video.VideoPlayer.__init__(self, command: list)
+voice_video.VideoPlayer.close(self)
+voice_video.VideoPlayer.dropped(self)
+voice_video.VideoPlayer.needs_keyframe(self)
+voice_video.VideoPlayer.write_unit(self, unit: bytes)
+voice_video.VideoPlayer:
+voice_video.VideoStream.__init__(self, fd: int, *, max_pending: int=8, close_fd: bool=False)
+voice_video.VideoStream.close(self, timeout: float=2.0)
+voice_video.VideoStream.write_unit(self, unit: bytes)
+voice_video.VideoStream:
+voice_video.is_keyframe(unit: bytes)
+voice_video.player_command(name: str='auto')
+wakeword.Resampler24To16.__init__(self, library)
+wakeword.Resampler24To16.close(self)
+wakeword.Resampler24To16.feed(self, pcm: bytes)
+wakeword.Resampler24To16.reset(self)
+wakeword.Resampler24To16:
+wakeword.ResearchWakeWordWarning:
+wakeword.WakeWordDetector.__init__(self, model_path=None, sensitivity='default')
+wakeword.WakeWordDetector.close(self)
+wakeword.WakeWordDetector.feed(self, pcm_s16le: bytes)
+wakeword.WakeWordDetector.resampler(self)
+wakeword.WakeWordDetector.reset(self)
+wakeword.WakeWordDetector:
+wakeword.WakeWordUnavailableError:
+wakeword_check --check-audio
+wakeword_check.CompatibilityError:
+wakeword_check.audio_prerequisites()
+wakeword_check.check(*, check_audio=False)
+wakeword_check.main(argv=None)
+wakeword_input.Pcm24To16.__init__(self)
+wakeword_input.Pcm24To16.feed(self, pcm: bytes)
+wakeword_input.Pcm24To16.reset(self)
+wakeword_input.Pcm24To16:
+wakeword_input.WakeWordBacklogError:
+wakeword_input.WakeWordInput.__init__(self, source, detector, *, realtime: bool=True)
+wakeword_input.WakeWordInput.aclose(self)
+wakeword_input.WakeWordInput.backlog_bytes(self)
+wakeword_input.WakeWordInput.frames(self)
+wakeword_input.WakeWordInput.wait(self)
+wakeword_input.WakeWordInput:

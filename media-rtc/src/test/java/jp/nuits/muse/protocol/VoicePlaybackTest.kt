@@ -1,0 +1,120 @@
+package jp.nuits.muse.protocol
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+
+class VoicePlaybackTest {
+    private var now = 1000L
+    private var writes = 0
+    private val sink = object : VoicePcmSink {
+        override val queueCapacityBytes = 3840
+        override var queuedBytes = 0
+        override fun writePcm(pcm: ByteArray): Int {
+            check(queuedBytes + pcm.size <= queueCapacityBytes) { "stalled" }
+            writes++
+            queuedBytes += pcm.size
+            return queuedBytes
+        }
+        override fun flushPcm() = queuedBytes.also { queuedBytes = 0 }
+    }
+    private val events = mutableListOf<VoiceCallEvent>()
+    private val playback = VoicePlayback(sink, true, { events.add(it) }) { now }
+    private val sound = ByteArray(1920) { 2 }
+    private val quiet = ByteArray(1920)
+    private fun provider(id: String) = JSONObject().put("type", "continuous_audio_video.delta").put("response_id", id)
+    private fun hear() = playback.event(JSONObject().put("type", "input_audio_buffer.speech_started").put("item_id", "i"))
+    private fun confirm() = playback.event(JSONObject().put("type", "hatch.voice.turn_started").put("item_id", "i")
+        .put("submission_message_id", "m"))
+    private fun create(id: String) = playback.event(JSONObject().put("type", "response.created")
+        .put("response", JSONObject().put("id", id)))
+    private fun words(id: String, text: String) = playback.words(VoiceCallEvent.TranscriptDelta(id, text), text)
+
+    @Test fun onlyCurrentProviderWordsAndAudioSurviveReplacement() {
+        hear()
+        create("a")
+        words("a", "drop")
+        playback.audio(provider("one"), sound, true, "a")
+        create("b")
+        words("b", "keep")
+        playback.audio(provider("two"), sound, true, "b")
+        playback.audio(provider("two"), quiet, true, "c")
+        playback.audio(provider("one"), sound, true, "a")
+        assertTrue(events.isEmpty())
+        confirm()
+        assertEquals(VoiceCallEvent.TranscriptDelta("b", "keep"), events.first())
+        val accepted = events.last() as VoiceCallEvent.AudioChunk
+        assertEquals("b", accepted.responseId)
+        assertArrayEquals(sound + quiet, accepted.pcm)
+        playback.play()
+        playback.interrupt()
+        assertEquals(VoiceCallEvent.PlaybackFlushed(listOf("b")), events.last())
+        playback.audio(provider("two"), sound, true, "b")
+        words("b", "late")
+        assertEquals(3, events.size)
+        assertFalse(playback.gated)
+    }
+
+    @Test fun audibleTailEndsWhileQuietAudioStillQueued() {
+        playback.audio(provider("p"), sound, true, null)
+        playback.audio(provider("p"), quiet, true, "second")
+        playback.play()
+        playback.play()
+        assertTrue(playback.gated)
+        sink.queuedBytes = quiet.size
+        now += 40
+        playback.observe()
+        now += 201
+        assertFalse(playback.gated)
+        assertEquals(quiet.size, sink.queuedBytes)
+        val chunks = events.filterIsInstance<VoiceCallEvent.AudioChunk>()
+        assertEquals(960L, chunks.last().offset)
+        assertNull(chunks.last().responseId)
+    }
+
+    @Test fun aFullOutputGetsOneBoundedWaitAndThenARealWrite() {
+        sink.queuedBytes = sink.queueCapacityBytes
+        playback.audio(provider("p"), sound, true, "r")
+        var total = 0L
+        assertThrows(IllegalStateException::class.java) {
+            repeat(8) { total += playback.play() }
+        }
+        assertEquals(160L, total)
+        assertEquals(0, writes)
+        playback.flush()
+        assertEquals(VoiceCallEvent.PlaybackFlushed(listOf("r")), events.last())
+    }
+
+    @Test fun heldTextCountBytesAndPcmLimitsAreEnforcedWithoutTruncation() {
+        hear()
+        create("a")
+        words("a", "é".repeat(32768))
+        assertThrows(IllegalArgumentException::class.java) { words("a", "x") }
+        playback.flush()
+        repeat(4096) { words("a", "a") }
+        assertThrows(IllegalArgumentException::class.java) { words("a", "x") }
+        playback.flush()
+        val audio = provider("one")
+        repeat(125) { playback.audio(audio, sound, true, "a") }
+        assertThrows(IllegalArgumentException::class.java) { playback.audio(audio, sound, true, "a") }
+        confirm()
+        assertThrows(IllegalArgumentException::class.java) { playback.audio(audio, sound, true, "a") }
+    }
+
+    @Test fun microphoneStatsAndFalseWakeIgnorePrerollAndEof() {
+        val input = MicInput(500, true, 0.08, 1920)
+        val first = input.prepare(sound, false, now)
+        input.sent(first, false, 0)
+        assertFalse(input.prepare(quiet, false, now + 400).muted)
+        val muted = input.prepare(quiet, false, now + 401)
+        assertTrue(muted.muted)
+        input.sent(muted, false, 1920)
+        assertFalse(input.noSpeech)
+        input.sent(input.prepare(quiet, true, now + 441), true, 3840)
+        assertTrue(input.noSpeech)
+        assertEquals(1920L, input.stats!!.sentSamples)
+        assertEquals(960L, input.stats.mutedSamples)
+        assertEquals(1L, input.stats.belowThresholdFrames)
+        assertEquals(0.5, input.stats.mutedFraction, 0.0)
+    }
+}

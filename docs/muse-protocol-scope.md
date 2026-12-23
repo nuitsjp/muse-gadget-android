@@ -9,8 +9,8 @@
 | 区分 | 確認対象 |
 |---|---|
 | `in_scope` | Linux の BLE、Device API、Noise、Link、コマンド契約、チャット、音声、RTC、ウェイクワード、公式ベクター。Android の対応箇所とテストを更新する。 |
-| `review_test` | 上流の仕様・テスト・ライセンス、ESP32 のチャット、字幕、アバター、障害報告、音声再生。通信仕様や配布条件が変わる場合に該当箇所へ反映する。 |
-| `excluded` | MCU 中継、Linux の CLI・プロセス制御・任意のファイル操作、端末固有の UI など。 |
+| `review_test` | 上流の仕様・テスト・ライセンス、CLI とサンプルの引数と既定動作、診断・ネットワーク・対話操作、ESP32 のチャット、字幕、アバターの更新、障害報告、音声の開始と再生。通信仕様や配布条件が変わる場合に該当箇所へ反映する。 |
+| `excluded` | MCU 中継、Linux のプロセス制御・任意のファイル操作、端末固有の UI など。 |
 | `unknown` | 既存規則に一致しないパス。内容を調べて分類してから再監査する。 |
 
 `commands.py` と `executor.py` は定義・型・制限値の変更を見るために追跡する。
@@ -35,9 +35,16 @@ uv run --frozen --project tools/interop python tools/interop/verify_interop.py -
 
 単独でクローンした場合は `MUSE_SDK_DIR` を設定せずに `verify_interop.py` を実行すると、検証対象を `.cache/muse-gadget-sdk` に取得する。
 指定した上流ツリーでは自動 checkout を行わない。
+上流のファイル分類だけでは、既存の API に抜けている引数を発見できない。`tools/interop/contracts.py` が公式 Python の公開関数、引数、イベント、CLI オプション、テスト名を抽出し、`upstream/contracts.txt` と照合する。各機能に対応する Kotlin の宣言と試験名は `FEATURES` で管理する。差分を確認し、移植または対象外の理由を記録し、実装と試験を更新してから一覧を生成し直す。名前の照合だけで動作の一致とは判定しない。
+
+```powershell
+uv run --frozen --project tools/interop python tools/interop/contracts.py $env:MUSE_SDK_DIR > upstream/contracts.txt
+```
+
 `verify_interop.py` は Kotlin/JVM 検証プロセスと公式 Python を接続し、ペアリング、VM 選択、拒否対象証明書、Noise、RTC、音声、チャットを照合する。
 `link_peer.py` は模擬 VM としてローカルの WebSocket 上で登録、コマンドのエラー詳細、音の重複要求拒否、ストリームのキャンセルとペアリング解除を検証する。音声出力にはテスト用実装を使う。
 
+- `voice_peer.py` で通話の指定先、準備応答、入力保留、音声と字幕の順序、通話終了とストリームの読み切りを検証する。会話先が違う場合や準備前に停止した場合も同じ応答を公式 `VoiceCall.run` に渡して比較する。
 - `chat_peer.py` で親 ID のないメインの応答、新規スレッド作成、履歴照合中の追加応答、WAV と画像の送信、TTS の HTTP 404 時の切り替えを検証する。2 MiB の音声・画像はそれぞれ 16 KiB 以下の断片から復元し、送信前のデータと比較する。追質問と過去ターンの除外は上流 Python とイベントごとに照合する。
 - `avatar_peer.py` で Range 応答の欠落・不一致、サイズ超過、転送途中の変更が既存ファイルと更新番号を上書きしないことを確認する。
 - `video_peer.py` で TCP と UDP の接続、接続中の中止、切断要求、キャンセル、相手の BYE、無音による終了を検証する。各通話についてメディアの解放と終了要求の回数を確認する。

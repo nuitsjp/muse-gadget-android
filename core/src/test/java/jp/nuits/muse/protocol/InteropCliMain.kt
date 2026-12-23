@@ -64,6 +64,7 @@ private class Interop {
         }
         val p = request.getJSONObject("payload")
         return when (op) {
+            "local_voice" -> exerciseVoice(p)
             "local_link" -> exerciseLink(p.getInt("port"))
             "turns" -> {
                 val scope = ReplayScope()

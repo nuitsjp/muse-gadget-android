@@ -602,6 +602,8 @@ def main() -> None:
 
     sdk_dir, target_commit = ensure_sdk(args.commit)
     print(f"Verifying Kotlin implementation against Python SDK ({target_commit[:12]}) at {sdk_dir}")
+    from contracts import verify_contracts
+    verify_contracts(sdk_dir)
     sys.path.insert(0, str(sdk_dir / "linux" / "src"))
     kt = KotlinHelper()
     try:
@@ -617,6 +619,8 @@ def main() -> None:
         verify_turns(kt)
         from link_peer import verify_link
         verify_link(kt)
+        from voice_peer import verify_voice
+        verify_voice(kt)
     finally:
         kt.close()
     print("ALL CROSS-LANGUAGE INTEROP CHECKS PASSED")
