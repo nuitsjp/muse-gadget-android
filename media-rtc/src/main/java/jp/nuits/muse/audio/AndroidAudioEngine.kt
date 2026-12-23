@@ -6,7 +6,11 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import jp.nuits.muse.protocol.CheckStatus
+import jp.nuits.muse.protocol.DeviceCheck
 import jp.nuits.muse.protocol.RealtimeVoiceCall
+import jp.nuits.muse.rtc.MuseOpusDecoder
+import jp.nuits.muse.rtc.MuseOpusEncoder
 import jp.nuits.muse.protocol.VoicePcmSink
 import jp.nuits.muse.protocol.VoicePcmSource
 import jp.nuits.muse.rtc.Pcm24To48Upsampler
@@ -14,6 +18,26 @@ import jp.nuits.muse.rtc.Pcm48To24Downsampler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
+
+/** Query formats and exercise Opus on synthetic silence. Does not open a microphone or speaker. */
+fun checkAudio(deviceRate: Int = 24000): List<DeviceCheck> {
+    require(deviceRate == 24000 || deviceRate == 48000)
+    fun check(name: String, test: () -> Boolean) = if (runCatching(test).getOrDefault(false)) {
+        DeviceCheck(name, CheckStatus.OK, "Supported")
+    } else DeviceCheck(name, CheckStatus.FAIL, "Unavailable")
+    return listOf(
+        check("PCM input $deviceRate Hz") {
+            AudioRecord.getMinBufferSize(deviceRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT) > 0
+        },
+        check("PCM output $deviceRate Hz") {
+            AudioTrack.getMinBufferSize(deviceRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT) > 0
+        },
+        check("Opus") {
+            val packet = MuseOpusEncoder().use { it.encode(ByteArray(MuseOpusEncoder.FRAME_BYTES)) }
+            MuseOpusDecoder().use { it.decode(packet).size == MuseOpusEncoder.FRAME_BYTES }
+        },
+    )
+}
 
 private const val FRAME = RealtimeVoiceCall.FRAME_BYTES
 private const val QUEUE = FRAME * 8

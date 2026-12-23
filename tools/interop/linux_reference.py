@@ -30,6 +30,16 @@ async def reference(commit):
         [3809, "old", "a", 200, None], [3810, "old", "a", 200, None], [3811, "new", "a", 401, None],
         [3841, "new", "a", 200, None], [3842, "other", "a", 200, None],
     ]
+    delays = []
+    backoff = service.Backoff()
+    policy = ["fail"] * 8 + ["reset", "auth", "fail", "reset", "fail"]
+    for action in policy:
+        if action == "reset":
+            backoff.reset()
+            continue
+        if action == "auth":
+            backoff.floor = service.AUTH_BACKOFF_MIN_S
+        delays.append(int(backoff.next_delay() * 1000))
     sut = service.Service(None, None, guide=None)
     sent = []
 
@@ -46,8 +56,8 @@ async def reference(commit):
             sut._start_wake({"vm_id": vm}, {"owner": owner, "access_token": "synthetic"}, "https://unused.invalid")
             if sut._wake_task is not None:
                 await sut._wake_task
-    return {"commit": commit, "video": video_cases, "input": {"apps": apps, "attempts": attempts},
-            "expected": {"apps": normalized, "sent": sent}}
+    return {"commit": commit, "video": video_cases, "input": {"apps": apps, "attempts": attempts, "policy": policy},
+            "expected": {"apps": normalized, "sent": sent, "delays": delays}}
 
 
 def verify_linux(kt, commit, path):
@@ -63,7 +73,7 @@ def verify_linux(kt, commit, path):
     print("PASS: Linux VideoCall over loopback with system libopus (13 cases)")
     result = kt.call("linux_service", ref["input"])
     assert result == ref["expected"], (result, ref["expected"])
-    print("PASS: Linux Service wake schedule across owners, 429, 503, refusals and canonical app IDs")
+    print("PASS: Linux Service reconnect and wake schedules across owners, 429, 503, refusals and canonical app IDs")
 
 
 if __name__ == "__main__":

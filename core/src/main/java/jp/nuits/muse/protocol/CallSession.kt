@@ -18,7 +18,7 @@ suspend fun <T> GadgetStateStore.withCallSession(
     val vm = MuseApi.requireVm(entries, vmId)
     val link = LinkSession(
         ServerHosts.noiseHost(pairing.noiseHost), vmId, vm.vmAuthToken,
-        DeviceDescription(pairing.nodeId, "Muse voice", MuseApi.APP_VERSION, guide = "Voice"),
+        DeviceDescription(pairing.nodeId, "Muse voice", MuseApi.APP_VERSION),
         registerDevice = false, appId = application,
         ownerGuard = { pairingMatchesOwner(pairing.pairingId) },
     )

@@ -1,7 +1,6 @@
 package jp.nuits.muse.protocol
 
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -93,5 +92,53 @@ class CommandsTest {
         }
         assertTrue(cancelled)
         assertNull(dispatcher.dispatch("x".repeat(MAX_CONTROL_BYTES), "a.throw", JSONObject()) { true })
+    }
+
+    @Test fun deviceHealthWorksWithoutGuide() = runBlocking {
+        val plain = device.copy(guide = null, capabilities = null)
+        val dispatcher = CommandDispatcher(plain, emptyList(), "id")
+        val specs = dispatcher.registration.getJSONObject("params").getJSONObject("commands_v2")
+        assertEquals(setOf("device.health"), specs.keys().asSequence().toSet())
+        val response = dispatcher.dispatch("id", "device.health", JSONObject()) { true }!!
+        val payload = response.getJSONObject("payload")
+        assertEquals(MuseApi.APP_VERSION, payload.getString("version"))
+        assertTrue(payload.keys().asSequence().all { it in setOf("version", "hostname", "uptime_s", "load",
+            "memory_mb", "disk_gb", "temperature_c", "model") })
+        assertFalse(dispatcher.dispatch("id", "device.guide", JSONObject()) { true }!!.getBoolean("ok"))
+        assertThrows(IllegalArgumentException::class.java) { cmd("device.health") }
+        assertThrows(IllegalArgumentException::class.java) { plain.copy(guide = "あ".repeat(1366)) }
+        assertThrows(IllegalArgumentException::class.java) { plain.copy(guide = "") }
+        Unit
+    }
+
+    @Test fun reconnectCountsOldWorkAndDiscardsCancelledQueueAndResults() = runBlocking {
+        val slots = CommandSlots()
+        val release = CompletableDeferred<Unit>()
+        var oldRuns = 0
+        val first = CommandDispatcher(device, listOf(Command("job.run", "first") {
+            oldRuns++
+            withContext(NonCancellable) { release.await() }
+            it
+        }), "old", slots)
+        val second = CommandDispatcher(device, listOf(cmd("job.run")), "new", slots)
+        val jobs = List(6) { index ->
+            async(start = CoroutineStart.UNDISPATCHED) {
+                first.dispatch("$index", "job.run", JSONObject()) { true }
+            }
+        }
+        assertEquals(4, oldRuns)
+        jobs.forEach { it.cancel() }
+        val next = async(start = CoroutineStart.UNDISPATCHED) {
+            second.dispatch("new", "job.run", JSONObject()) { true }
+        }
+        yield()
+        assertFalse(next.isCompleted)
+        release.complete(Unit)
+        jobs.joinAll()
+        assertEquals(4, oldRuns)
+        assertTrue(next.await()!!.getBoolean("ok"))
+        val moved = CommandDispatcher(device, listOf(Command("job.move", "move") { it.put("done", true) }), "id")
+        var remaining = 2
+        assertNull(moved.dispatch("stale", "job.move", JSONObject()) { remaining-- > 0 })
     }
 }

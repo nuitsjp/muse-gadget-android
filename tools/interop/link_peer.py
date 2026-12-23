@@ -170,9 +170,10 @@ def verify_link(kt):
                     if msg["method"] == "link.register":
                         assert msg["params"]["commands_v2"]["test.echo"]["timeout_ms"] == 35000
                         assert msg["params"]["commands_v2"]["sound.play"]["timeout_ms"] == 60000
+                        assert "device.health" in msg["params"]["commands_v2"]
                         control({"id": msg["id"], "ok": True})
                         play_next()
-                        for command, args in [("test.echo", {"text": "ok", "unknown": 1}), ("device.guide", {}),
+                        for command, args in [("test.echo", {"text": "ok", "unknown": 1}), ("device.guide", {}), ("device.health", {}),
                                               ("file.read", {})]:
                             control({"method": "link.invoke", "id": command, "command": command, "params": args})
                     elif msg["method"] == "link.error_report":
@@ -183,6 +184,8 @@ def verify_link(kt):
                         cmd = msg["id"]
                         if cmd == "test.echo":
                             assert msg["payload"] == {"text": "ok"}
+                        elif cmd == "device.health":
+                            assert msg["ok"] and msg["payload"]["version"]
                         elif cmd == "device.guide":
                             assert msg["payload"]["capabilities"]["audio"]
                         elif cmd == "downloading":
@@ -199,7 +202,7 @@ def verify_link(kt):
                         else:
                             assert cmd == "file.read" and not msg["ok"]
                         results.add(cmd)
-                if tts and len(results) == 5 + len(sound_cases):
+                if tts and len(results) == 6 + len(sound_cases):
                     response(tts, b"MP", False)
                     chunk(tts, b"3", True)
                     tts = None

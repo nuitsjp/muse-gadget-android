@@ -103,6 +103,8 @@ data class SavedPairing(
     }
 }
 
+data class HeldPairing(val nodeId: String, val heldAt: Long)
+
 class GadgetStateStore(internal val dir: File) {
     internal val lock = Any()
     val crashReports = CrashReports(this)
@@ -136,6 +138,13 @@ class GadgetStateStore(internal val dir: File) {
     private val pairingFile = File(dir, "pairing.json")
     private val sdkTokenFile = File(dir, "sdk_token")
     private val rotationFile = File(dir, ".rotation.json")
+    private val heldFile = File(dir, ".pairing.held")
+
+    /** A refused refresh following an interrupted rotation. No credentials survive in this note. */
+    fun heldPairing(): HeldPairing? = synchronized(lock) {
+        val note = readJson(heldFile) ?: return null
+        HeldPairing(note.optString("node_id"), note.optLong("held_at"))
+    }
 
     fun loadOrCreateIdentity(): GadgetIdentity = synchronized(lock) {
         val existingMac = readJson(identityFile)?.optString("mac", "")?.takeIf {
@@ -177,12 +186,14 @@ class GadgetStateStore(internal val dir: File) {
 
     fun saveNewPairing(record: SavedPairing) = synchronized(lock) {
         require(record.pairingId.isNotBlank())
+        heldFile.delete()
         crashReports.clear()
         rotationFile.delete()
         writeAtomic(pairingFile, record.toJson().toString(2))
     }
 
     fun unpair() = synchronized(lock) {
+        heldFile.delete()
         crashReports.clear()
         rotationFile.delete()
         pairingFile.delete()
@@ -247,8 +258,12 @@ class GadgetStateStore(internal val dir: File) {
                 answer.status
             }
             if (effectiveStatus == 401) {
-                // Never leave a refused refresh token available to the periodic jobs.
                 unpair()
+                if (cutBefore) runCatching {
+                    val note = JSONObject().put("node_id", pairing.nodeId)
+                        .put("held_at", System.currentTimeMillis() / 1000L)
+                    writeAtomic(heldFile, note.toString())
+                }
             } else if (!cutBefore && !MuseApi.mayHaveRotated(effectiveStatus)) {
                 rotationFile.delete()
             }

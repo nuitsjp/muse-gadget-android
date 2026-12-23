@@ -13,10 +13,12 @@ internal fun exerciseLink(port: Int): JSONObject = runBlocking {
     val dir = Files.createTempDirectory("muse-link-test").toFile()
     val client = OkHttpClient()
     val store = GadgetStateStore(dir)
-    store.saveNewPairing(SavedPairing("access", "refresh", "device", "", "", "", "", 0, "", "gadget-123456"))
+    store.saveNewPairing(SavedPairing("access", "refresh", "device", "", "", "", "", 0, "none", "gadget-123456"))
     store.crashReports.recordCrash()
-    val stop = CompletableDeferred<Unit>()
-    val link = LinkSession("localhost", "vm", "synthetic",
+    val registered = CompletableDeferred<Unit>()
+    val unpaired = CompletableDeferred<Unit>()
+    var last: LinkOutcome? = null
+    val service = GadgetService(store,
         DeviceDescription("gadget-123456", "Desk", "1", guide = "Guide", capabilities = JSONObject().put("audio", true)),
         commands = {
             listOf(Command("test.echo", "Echo", mapOf("text" to Parameter(JsonType.STRING, "text"))) { it },
@@ -29,13 +31,31 @@ internal fun exerciseLink(port: Int): JSONObject = runBlocking {
                     }
                 }))
         },
-        crashReports = store.crashReports,
-        httpClient = client,
-        noiseUrlOverride = "ws://127.0.0.1:$port/v1/noise",
+        reportCrashes = true,
+        onEvent = { event ->
+            when (event) {
+                is ServiceEvent.Registered -> registered.complete(Unit)
+                is ServiceEvent.Disconnected -> last = event.outcome
+                ServiceEvent.Unpaired -> unpaired.complete(Unit)
+                else -> Unit
+            }
+        },
     )
-    val connection = async(Dispatchers.IO) { link.run(stop) }
+    service.io = object : ServiceIO() {
+        override val client = client
+        override val noiseUrl = "ws://127.0.0.1:$port/v1/noise"
+        override suspend fun refresh(store: GadgetStateStore, pairing: SavedPairing) =
+            store.rotate(pairing) { TokenRefreshAnswer("rotated", "saved", 200) }
+        override suspend fun lookup(pairing: SavedPairing): Pair<List<MuseVmEntry>, Int?> {
+            check(pairing.accessToken == "rotated")
+            return listOf(MuseVmEntry("", "synthetic", "", "vm", true)) to 200
+        }
+    }
+    val connection = async { service.run() }
     try {
         withTimeout(45_000) {
+            registered.await()
+            val link = checkNotNull(service.session)
             link.waitRegistered()
             val reply = link.chat("Hello", "thread", voice = true).single()
             val audio = ByteArrayOutputStream()
@@ -50,11 +70,12 @@ internal fun exerciseLink(port: Int): JSONObject = runBlocking {
             val cancelled = launch(start = CoroutineStart.UNDISPATCHED) { link.request("GET", "/cancelled") }
             cancelled.cancelAndJoin()
             check(link.request("GET", "/unpair").first == 200)
-            check(connection.await() == LinkOutcome.UNPAIRED)
+            unpaired.await()
+            check(last == LinkOutcome.UNPAIRED && service.session == null && store.loadPairing() == null)
             JSONObject().put("reply", reply.text).put("tts", audio.toString("UTF-8"))
         }
     } finally {
-        stop.complete(Unit)
+        service.stop()
         connection.await()
         client.dispatcher.executorService.shutdown()
         client.connectionPool.evictAll()

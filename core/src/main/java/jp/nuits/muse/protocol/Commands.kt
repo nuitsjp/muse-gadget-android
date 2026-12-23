@@ -89,14 +89,19 @@ private fun failure(code: String, message: String, payload: JSONObject? = null) 
 
 internal const val MAX_CONTROL_BYTES = 256 * 1024
 
+/** Reuse across connections so handlers still running count toward the four slots. */
+class CommandSlots {
+    internal val permits = Semaphore(4)
+}
+
 /** The accepted command set belongs to exactly one registration on one session. */
 internal class CommandDispatcher(
     private val device: DeviceDescription,
     commands: List<Command>,
     requestId: String,
+    private val slots: CommandSlots = CommandSlots(),
 ) {
     private val accepted = mutableMapOf<String, Command>()
-    private val slots = Semaphore(4)
     val registration = device.registerMessage(requestId)
     val omitted: Set<String>
 
@@ -122,12 +127,16 @@ internal class CommandDispatcher(
         if (id.isEmpty() || !owned()) return null
         val result = when {
             params !is JSONObject -> failure("invalid_params", "params must be an object")
-            name == "device.guide" -> JSONObject().put("ok", true).put("payload", device.guidePayload())
-            else -> slots.withPermit {
+            name == "device.guide" && device.guide != null -> JSONObject().put("ok", true).put("payload", device.guidePayload())
+            else -> slots.permits.withPermit {
+                currentCoroutineContext().ensureActive()
                 if (!owned()) return null
-                accepted[name]?.execute(params) ?: failure("unsupported", "unsupported command")
+                if (name == "device.health") JSONObject().put("ok", true).put("payload", deviceHealth())
+                else accepted[name]?.execute(params) ?: failure("unsupported", "unsupported command")
             }
         }
+        currentCoroutineContext().ensureActive()
+        if (!owned()) return null
         // Measure the actual wire JSON, including escapes and UTF-8 expansion.
         val reply = envelope(result)
         val size = runCatching { ControlFraming.encodeMessage(reply).size }.getOrNull()

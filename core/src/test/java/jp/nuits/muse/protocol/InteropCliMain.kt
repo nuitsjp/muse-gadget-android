@@ -185,7 +185,17 @@ private class Interop {
                         WakeVmAnswer(row.getInt(3), (row.opt(4) as? Number)?.toDouble())
                     }
                 }
-                result("apps" to values, "sent" to sent)
+                val policy = p.getJSONArray("policy")
+                val backoff = ReconnectDelay()
+                val delays = mutableListOf<Long>()
+                for (index in 0 until policy.length()) {
+                    when (policy.getString(index)) {
+                        "reset" -> { backoff.reset(); continue }
+                        "auth" -> backoff.floor = 15_000
+                    }
+                    delays.add(backoff.take())
+                }
+                result("apps" to values, "sent" to sent, "delays" to delays)
             }
             "vm_select_check" -> {
                 val rows = p.getJSONArray("vms")

@@ -437,13 +437,14 @@ data class DeviceDescription(
     val version: String,
     val modelId: String = "android",
     val modelName: String = "Android",
-    val guide: String,
+    val guide: String? = null,
     val capabilities: JSONObject? = null,
 ) {
     init {
         require(modelId.matches(Regex("[a-z0-9-]{1,64}")))
         require(modelName.length in 1..128 && modelName.all { it in ' '..'~' && it != '"' && it != '\\' })
-        require(guide.toByteArray().size in 1..4096)
+        require(guide == null || guide.toByteArray().size in 1..4096)
+        require(capabilities == null || guide != null) { "Capabilities are part of device.guide" }
     }
 
     internal fun guidePayload() = JSONObject().put("format", "markdown").put("guide", guide)
@@ -451,7 +452,10 @@ data class DeviceDescription(
 
     internal fun registerMessage(requestId: String): JSONObject {
         val cmds = JSONObject()
-        cmds.put(
+        cmds.put("device.health", JSONObject()
+            .put("description", "Device uptime, load, memory, storage, temperature and software version.")
+            .put("required", JSONObject()).put("optional", JSONObject()))
+        if (guide != null) cmds.put(
             "device.guide",
             JSONObject()
                 .put("description", "Return the Markdown guide describing this Muse gadget.")
@@ -718,6 +722,7 @@ class LinkSession(
     private val httpClient: OkHttpClient = MuseApi.httpClient,
     private val handshakeTimeoutMs: Long = 20_000L,
     private val noiseUrlOverride: String? = null,
+    private val commandSlots: CommandSlots = CommandSlots(),
 ) {
     companion object {
         private val nextSessionSeq = java.util.concurrent.atomic.AtomicLong(0L)
@@ -726,6 +731,7 @@ class LinkSession(
     }
 
     internal val sessionSeq: Long = nextSessionSeq.incrementAndGet()
+    val isRegistered get() = registered.isCompleted && !registered.isCancelled && isReadyAndOpen
     private val started = AtomicBoolean()
     private val sendMutex = Mutex()
     private val chatWaits = mutableMapOf<String?, ChatWait>()
@@ -1007,7 +1013,7 @@ class LinkSession(
             enc.frames
         }
         registerReqId = UUID.randomUUID().toString()
-        dispatcher = CommandDispatcher(device, commands(), registerReqId)
+        dispatcher = CommandDispatcher(device, commands(), registerReqId, commandSlots)
         if (dispatcher.omitted.isNotEmpty()) onCommandsOmitted(dispatcher.omitted)
         val regMsg = dispatcher.registration
         val payload = ControlFraming.encodeMessage(regMsg)
@@ -1059,7 +1065,7 @@ class LinkSession(
             val event = msg.optString("event", "")
             if (msg.optString("id", "") == registerReqId && method.isEmpty()) {
                 val hasErr = msg.has("error") && !msg.isNull("error")
-                val okField = if (msg.has("ok")) msg.optBoolean("ok", false) else true
+                val okField = !msg.has("ok") || msg.opt("ok") == true
                 if (hasErr || !okField) throw RegistrationRejected()
                 if (!registered.isCompleted && isReadyAndOpen) {
                     crashReports?.sendPending { report -> sendControl(report) }
@@ -1080,7 +1086,7 @@ class LinkSession(
                 val name = msg.opt("command") as? String ?: ""
                 val params = msg.opt("params") ?: JSONObject()
                 scope.launch {
-                    dispatcher.dispatch(id, name, params, ::isOwned)?.let { sendControl(it) }
+                    dispatcher.dispatch(id, name, params) { isReadyAndOpen }?.let { sendControl(it) }
                 }
             }
         }
