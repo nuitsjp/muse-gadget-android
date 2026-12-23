@@ -96,16 +96,26 @@ private class Interop {
                 for (i in 0 until steps.length()) {
                     val step = steps.getJSONObject(i)
                     fun receipt() = ChatReceipt(step.getString("ack"), "side", isThread = true)
+                    var changes = emptyList<TurnEvent>()
                     when (step.getString("op")) {
-                        "open" -> turn = MuseTurn("side", ownsChat = true, replayScope = scope)
-                        "event" -> turn.feed(step.getJSONObject("value"))
-                        "ack" -> turn.acknowledge(receipt(), step.optBoolean("follow_up"))
+                        "open" -> turn = MuseTurn("side", ownsChat = true, replayScope = scope,
+                            ignoreParentlessForMs = step.optLong("ignore"))
+                        "event" -> changes = turn.feed(step.getJSONObject("value"))
+                        "abandon" -> turn.abandonReply(step.getString("message_id"))
+                        "ack" -> changes = turn.acknowledge(receipt(), step.optBoolean("follow_up"))
                         "expect" -> turn.expectFollowUp()
                         "retire" -> turn.retire()
                         "idle" -> scope.observeIdle(step.getJSONObject("value"), "side")
                         "stop" -> scope.retireRequest(receipt())
                     }
-                    snapshots += result("replies" to turn.replies.map { listOf(it.messageId, it.text, it.done, it.bound) },
+                    snapshots += result("replies" to turn.replies.map { listOf(it.messageId, it.text, it.done, it.bound, it.streamed) },
+                        "events" to changes.map {
+                            when (it) {
+                                is ChatReply -> listOf("reply", it.messageId)
+                                is AgentStatus -> listOf("status", it.activityCode, it.activityText)
+                                is TaskFinished -> listOf("finished")
+                            }
+                        },
                         "complete" to turn.complete(), "terminal" to (turn.terminalStatus != null))
                 }
                 result("states" to snapshots)

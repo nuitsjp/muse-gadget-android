@@ -12,26 +12,26 @@ internal fun JSONObject.parent() = string("reply_to_message_id") ?: string("pare
 
 internal data class ChatId(val value: String, val task: Boolean = false)
 
+internal fun chatEventIds(event: JSONObject, payload: JSONObject, parents: Boolean): Set<ChatId> = buildSet {
+    fun addId(value: String?, task: Boolean = false) {
+        if (value == null) return
+        require(value.length <= 512) { "Oversized chat identifier" }
+        add(ChatId(if (task) value else value.bare(), task))
+    }
+    addId(payload.string("message_id"))
+    addId(payload.string("id"))
+    addId(payload.string("task_id"), task = true)
+    addId(event.string("message_id"))
+    if (parents) {
+        addId(payload.string("reply_to_message_id"))
+        addId(payload.string("parent_message_id"))
+    }
+}
+
 /** IDs seen on a dedicated side chat. Share one scope across its turns on a connection. */
 class ReplayScope(private val limit: Int = 2048) {
     init { require(limit > 0) }
     private val retired = linkedSetOf<ChatId>()
-
-    internal fun ids(event: JSONObject, payload: JSONObject, parents: Boolean): Set<ChatId> = buildSet {
-        fun addId(value: String?, task: Boolean = false) {
-            if (value == null) return
-            require(value.length <= 512) { "Oversized chat identifier" }
-            add(ChatId(if (task) value else value.bare(), task))
-        }
-        addId(payload.string("message_id"))
-        addId(payload.string("id"))
-        addId(payload.string("task_id"), task = true)
-        addId(event.string("message_id"))
-        if (parents) {
-            addId(payload.string("reply_to_message_id"))
-            addId(payload.string("parent_message_id"))
-        }
-    }
 
     internal operator fun contains(id: ChatId) = id in retired
 
@@ -46,6 +46,6 @@ class ReplayScope(private val limit: Int = 2048) {
         val payload = event.optJSONObject("payload") ?: return
         val name = event.string("event")
         if (event.string("type") == "event" && sessionId.isNotEmpty() && event.session(payload) == sessionId &&
-            (name in statuses || name in messages)) retire(ids(event, payload, parents = true))
+            (name in statuses || name in messages)) retire(chatEventIds(event, payload, parents = true))
     }
 }

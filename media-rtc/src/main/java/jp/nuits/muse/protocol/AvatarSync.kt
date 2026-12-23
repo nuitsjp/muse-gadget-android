@@ -1,13 +1,14 @@
 package jp.nuits.muse.protocol
 
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicLong
@@ -23,11 +24,11 @@ data class AvatarAssets(
     val ownerKey: String = "",
 ) {
     val hasAnyMedia: Boolean
-        get() = (stillFile?.isFile == true) || (idleClip?.isFile == true)
+        get() = (stillFile?.isFile == true) || (idleClip?.isFile == true) ||
+            (wakingClip?.isFile == true) || (workingClip?.isFile == true)
 }
 
 object AvatarSync {
-    private const val TAG = "MuseAvatar"
     private const val IDENTITY_PATH = "/api/gadget/identity"
     private const val AVATAR_PREFIX = "/api/gadget/identity/avatar?"
     private const val RANGE_CHUNK_BYTES = 262_144
@@ -37,13 +38,14 @@ object AvatarSync {
     private val diskLock = Any()
     private val syncMutex = Mutex()
 
-    private data class CachedState(
-        val assets: AvatarAssets = AvatarAssets(),
-        val stillUrl: String = "",
-        val idleUrl: String = "",
-        val wakingUrl: String = "",
-        val workingUrl: String = "",
-    )
+
+    private data class Asset(val file: File, val url: String, val etag: String?, val version: Long)
+    private data class Cache(val owner: String, val revision: String = "", val files: Map<String, Asset> = emptyMap()) {
+        fun assets() = AvatarAssets(revision, files["still"]?.file, files["idle"]?.file,
+            files["waking"]?.file, files["working"]?.file,
+            files["still"]?.version ?: 0L, files["idle"]?.version ?: 0L, owner)
+    }
+    private val kinds = listOf("still", "idle", "waking", "working")
 
     private fun avatarDir(baseDir: File): File = File(baseDir, "avatar")
     private fun manifestFile(baseDir: File): File = File(avatarDir(baseDir), "manifest.json")
@@ -61,48 +63,44 @@ object AvatarSync {
         return remoteUrl != cachedUrl
     }
 
-    private fun loadCachedStateLocked(baseDir: File, ownerKey: String): CachedState {
-        if (ownerKey.isEmpty()) return CachedState()
-        val dir = avatarDir(baseDir)
-        val mf = manifestFile(baseDir)
-        if (!mf.isFile) return CachedState()
+
+    private fun cached(base: File, owner: String): Cache {
+        val manifest = manifestFile(base)
+        if (!manifest.isFile || owner.isBlank()) return Cache(owner)
         return try {
-            val json = JSONObject(mf.readText(Charsets.UTF_8))
-            if (json.optString("owner_key", "") != ownerKey) {
-                return CachedState()
+            val json = strictObject(manifest.readText())
+            if (json.opt("owner_key") != owner) return Cache(owner)
+            val files = mutableMapOf<String, Asset>()
+            for (kind in kinds) {
+                val row = json.optJSONObject(kind) ?: continue
+                val name = row.getString("file")
+                if (!name.matches(Regex("$kind-[a-f0-9-]{36}\\.(bin|mp4)"))) continue
+                val file = File(avatarDir(base), name)
+                if (!file.isFile || file.length() <= 0L) continue
+                val version = row.getLong("version")
+                versionSeq.updateAndGet { maxOf(it, version) }
+                files[kind] = Asset(file, row.getString("url"), row.opt("etag") as? String, version)
             }
-            fun mediaFile(name: String, hasKey: String): File? {
-                if (!json.optBoolean(hasKey, true)) return null
-                return File(dir, name).takeIf { it.isFile && it.length() > 0L }
-            }
-            val rev = json.optString("revision", "")
-            val still = mediaFile("still.bin", "has_still")
-            val idle = mediaFile("idle.mp4", "has_idle")
-            val waking = mediaFile("waking.mp4", "has_waking")
-            val working = mediaFile("working.mp4", "has_working")
-            val stillVer = if (still != null) json.optLong("still_version", 0L) else 0L
-            val idleVer = if (idle != null) json.optLong("idle_version", 0L) else 0L
-            if (stillVer > 0L || idleVer > 0L) {
-                versionSeq.updateAndGet { maxOf(it, stillVer, idleVer) }
-            }
-            CachedState(
-                assets = AvatarAssets(
-                    revision = rev,
-                    stillFile = still,
-                    idleClip = idle,
-                    wakingClip = waking,
-                    workingClip = working,
-                    stillVersion = stillVer,
-                    idleVersion = idleVer,
-                    ownerKey = ownerKey,
-                ),
-                stillUrl = if (still != null) json.optString("still_url", "") else "",
-                idleUrl = if (idle != null) json.optString("idle_url", "") else "",
-                wakingUrl = if (waking != null) json.optString("waking_url", "") else "",
-                workingUrl = if (working != null) json.optString("working_url", "") else "",
-            )
+            Cache(owner, json.getString("revision"), files)
         } catch (_: Exception) {
-            CachedState()
+            Cache(owner)
+        }
+    }
+
+    private fun save(base: File, cache: Cache) {
+        val manifest = JSONObject().put("owner_key", cache.owner).put("revision", cache.revision)
+        for ((kind, asset) in cache.files) {
+            manifest.put(kind, JSONObject().put("file", asset.file.name).put("url", asset.url)
+                .put("etag", asset.etag).put("version", asset.version))
+        }
+        val dir = avatarDir(base).apply { mkdirs() }
+        val temp = File.createTempFile("manifest-", ".tmp", dir)
+        try {
+            temp.writeText(manifest.toString())
+            Files.move(temp.toPath(), manifestFile(base).toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } finally {
+            temp.delete()
         }
     }
 
@@ -134,7 +132,7 @@ object AvatarSync {
     }
 
     fun loadCached(baseDir: File, ownerKey: String): AvatarAssets = synchronized(diskLock) {
-        loadCachedStateLocked(baseDir, ownerKey).assets
+        cached(baseDir, ownerKey).assets()
     }
 
     fun clearCache(baseDir: File) = synchronized(diskLock) {
@@ -149,343 +147,185 @@ object AvatarSync {
         synchronized(diskLock) {
             val liveOwner = currentOwner()
             clearCacheUnlessOwnerLocked(baseDir, liveOwner)
-            liveOwner to loadCachedStateLocked(baseDir, liveOwner).assets
+            liveOwner to cached(baseDir, liveOwner).assets()
         }
 
-    private fun pickAppearanceUrl(obj: JSONObject?): String? {
-        if (obj == null) return null
-        for (key in arrayOf("light", "dark")) {
-            val url = obj.optString(key, "").trim()
-            if (url.startsWith(AVATAR_PREFIX) && url.length < 1024 && !url.contains('\r') && !url.contains('\n')) {
-                return url
-            }
+    internal fun renditionSize(renditions: JSONObject?, edge: Int): Int? {
+        val formats = renditions?.optJSONArray("formats") ?: return null
+        if ((0 until formats.length()).none { formats.opt(it) == "webp" }) return null
+        val sizes = renditions.optJSONArray("sizes") ?: return null
+        val usable = (0 until sizes.length()).mapNotNull {
+            val number = (sizes.opt(it) as? Number)?.toDouble() ?: return@mapNotNull null
+            number.toInt().takeIf { n -> n in 1..2048 && n.toDouble() == number }
         }
-        return null
+        return usable.filter { it >= edge }.minOrNull() ?: usable.maxOrNull()
     }
 
-    private fun gadgetHeaders(extra: List<NoiseHeader> = emptyList()): List<NoiseHeader> = buildList {
-        addAll(extra)
-        add(NoiseHeader("x-request-id", UUID.randomUUID().toString()))
-        add(NoiseHeader("x-app-id", "musegadget"))
+    private fun url(variants: JSONObject, light: Boolean): String {
+        for (key in if (light) listOf("light", "dark") else listOf("dark", "light")) {
+            val path = variants.opt(key) as? String ?: continue
+            if (path.startsWith(AVATAR_PREFIX) && path.length in (AVATAR_PREFIX.length + 1)..1023 &&
+                path.all { it in '!'..'~' && it != '#' && it != '\\' }) return path
+        }
+        throw IOException("Invalid avatar URL")
     }
+
+    private fun gadgetHeaders(extra: List<NoiseHeader> = emptyList()) = extra + listOf(
+        NoiseHeader("x-request-id", UUID.randomUUID().toString()), NoiseHeader("x-app-id", "musegadget"),
+    )
 
     private val rangeHeader = Regex("""bytes (\d+)-(\d+)/(\d+)""", RegexOption.IGNORE_CASE)
+    private fun strongTag(value: String?) = value?.takeIf { tag ->
+        tag.length in 2..95 && tag.first() == '"' && tag.last() == '"' &&
+            tag.substring(1, tag.lastIndex).all { it in '!'..'~' && it != '"' && it != '\\' }
+    }
 
-    private suspend fun downloadAvatarFile(
-        session: LinkSession,
-        path: String,
-        maxBytes: Int,
-    ): ByteArray? {
-        val out = ByteArrayOutputStream()
+    private suspend fun download(
+        session: LinkSession, path: String, target: File, max: Int, previous: Asset?,
+    ): Asset {
+        val known = if (previous?.url == path) strongTag(previous.etag) else null
         var total: Int? = null
         var etag: String? = null
-        var pendingRetries = 0
-        while (out.size() < maxBytes) {
-            val offset = out.size()
-            val end = minOf(offset + RANGE_CHUNK_BYTES, total ?: maxBytes) - 1
-            val headers = gadgetHeaders(listOf(NoiseHeader("Range", "bytes=$offset-$end")))
-            val status = try {
-                withTimeoutOrNull(20_000L) {
-                    val stream = session.openStreamRequest("GET", path, headers, NoiseServiceType.GADGET, maxBytes)
+        var retries = 0
+        var offset = 0
+        target.outputStream().use { out ->
+            while (offset < max) {
+                val end = minOf(offset + RANGE_CHUNK_BYTES, total ?: max) - 1
+                val headers = mutableListOf(NoiseHeader("Range", "bytes=$offset-$end"))
+                if (offset == 0 && known != null) headers.add(NoiseHeader("If-None-Match", known))
+                var retryAfter = 0L
+                val status = withTimeoutOrNull(20_000) {
+                    val stream = session.openStreamRequest("GET", path, gadgetHeaders(headers),
+                        NoiseServiceType.GADGET, max, coalesce = true)
                     try {
                         stream.halfClose()
                         val code = stream.awaitStatus()
-                        if (code != 200 && code != 206) return@withTimeoutOrNull code
-                        fun header(name: String) = stream.responseHeaders.singleOrNull { it.key.equals(name, true) }
-                            ?.value?.trim()
-                        val expected = if (code == 206) {
-                            val range = rangeHeader.matchEntire(header("Content-Range").orEmpty())?.groupValues
-                                ?: return@withTimeoutOrNull null
-                            val size = range[3].toIntOrNull() ?: return@withTimeoutOrNull null
-                            val last = minOf(end, size - 1)
-                            if (size !in (offset + 1)..maxBytes || (total != null && size != total) ||
-                                range[1].toIntOrNull() != offset || range[2].toIntOrNull() != last)
-                                return@withTimeoutOrNull null
-                            val tag = header("ETag")
-                            if (offset == 0) etag = tag
-                            if (etag != null && etag != tag) return@withTimeoutOrNull null
-                            total = size
-                            last - offset + 1
-                        } else {
-                            if (offset != 0) return@withTimeoutOrNull null
-                            null
+                        fun header(key: String): String? {
+                            val fields = stream.responseHeaders.filter { it.key.equals(key, true) }
+                            if (fields.size > 1) throw IOException("Repeated avatar header")
+                            return fields.firstOrNull()?.value?.trim()
+                        }
+                        val tag = header("ETag")
+                        if (code == 304 && offset == 0 && known != null && (tag == null || tag == known))
+                            return@withTimeoutOrNull code
+                        if (code == 202 && offset == 0) {
+                            retryAfter = (header("Retry-After")?.toLongOrNull()?.takeIf { it > 0 } ?: 5).coerceIn(2, 60)
+                            return@withTimeoutOrNull code
+                        }
+                        if (offset == 0) etag = tag else if (etag != tag) throw IOException("Avatar ETag changed")
+                        val range = header("Content-Range")
+                        val expected = when {
+                            code == 206 -> {
+                                val parts = rangeHeader.matchEntire(range.orEmpty())?.groupValues
+                                    ?: throw IOException("Missing avatar range")
+                                val size = parts[3].toIntOrNull() ?: throw IOException("Invalid avatar size")
+                                val last = minOf(end, size - 1)
+                                if (size !in (offset + 1)..max || total != null && total != size ||
+                                    parts[1].toIntOrNull() != offset || parts[2].toIntOrNull() != last)
+                                    throw IOException("Inconsistent avatar range")
+                                total = size
+                                last - offset + 1
+                            }
+                            code == 200 && offset == 0 && range == null -> null
+                            else -> throw IOException("Unexpected avatar status $code")
                         }
                         val length = header("Content-Length")
+                        var received = 0
                         while (true) {
-                            val chunk = stream.readChunk() ?: break
-                            if (out.size() - offset + chunk.size > (expected ?: maxBytes)) return@withTimeoutOrNull null
-                            out.write(chunk)
+                            val piece = stream.readChunk() ?: break
+                            if (piece.size > (expected ?: max) - received) throw IOException("Avatar too large")
+                            out.write(piece)
+                            received += piece.size
                         }
-                        val received = out.size() - offset
-                        if (received == 0 || (expected != null && received != expected) ||
-                            (length != null && length.toIntOrNull() != received)) return@withTimeoutOrNull null
+                        if (received == 0 || expected != null && received != expected ||
+                            length != null && length.toIntOrNull() != received) throw IOException("Incomplete avatar")
+                        offset += received
                         code
                     } finally {
                         stream.close()
                     }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                return null
+                } ?: throw IOException("Timed out fetching avatar")
+                if (status == 304) return checkNotNull(previous)
+                if (status == 202) {
+                    if (++retries > 3) throw IOException("Avatar still pending")
+                    delay(retryAfter * 1000)
+                } else if (status == 200 || offset == total) break
             }
-            when (status) {
-                200 -> return out.toByteArray()
-                206 -> if (out.size() == total) return out.toByteArray()
-                202 -> {
-                    if (pendingRetries++ >= 2) return null
-                    delay(4000L)
-                }
-                else -> return null
-            }
+            out.fd.sync()
         }
-        return null
+        return Asset(target, path, strongTag(etag), versionSeq.incrementAndGet())
     }
 
-    private fun writeAtomic(dest: File, data: ByteArray) {
-        dest.parentFile?.mkdirs()
-        val tmp = File(dest.parentFile, ".${dest.name}.tmp")
-        tmp.writeBytes(data)
-        if (!tmp.renameTo(dest)) {
-            dest.writeBytes(data)
-            tmp.delete()
-        }
-    }
-
+    /** Publish a complete set of files together. A partial transfer never changes the manifest. */
     suspend fun sync(
         session: LinkSession,
         baseDir: File,
         ownerKey: String,
+        stillEdge: Int = 466,
+        preferLight: Boolean = false,
         onUpdate: (AvatarAssets) -> Unit,
     ): AvatarAssets = syncMutex.withLock {
-        if (!session.isOwned()) return@withLock AvatarAssets()
-        val cached = synchronized(diskLock) {
+        require(ownerKey.isNotBlank() && stillEdge > 0)
+        val previous = synchronized(diskLock) {
             if (!session.isOwned()) return@withLock AvatarAssets()
             clearCacheUnlessOwnerLocked(baseDir, ownerKey)
-            loadCachedStateLocked(baseDir, ownerKey)
+            cached(baseDir, ownerKey)
         }
-        val existing = cached.assets
-        val (status, body) = try {
-            session.request("GET", IDENTITY_PATH, ByteArray(0), gadgetHeaders(), NoiseServiceType.GADGET, 15_000L)
+        val staged = mutableListOf<File>()
+        val next = try {
+            val (status, body) = session.request("GET", IDENTITY_PATH, headers = gadgetHeaders(),
+                service = NoiseServiceType.GADGET, timeoutMs = 15_000)
+            if (status !in 200..299) return@withLock previous.assets()
+            val root = strictObject(body.decodeToString(throwOnInvalidSequence = true))
+            if (root.opt("ok") != true) return@withLock previous.assets()
+            val result = root.getJSONObject("result")
+            val avatar = result.optJSONObject("avatar") ?: return@withLock previous.assets()
+            val revision = if (!result.has("updated_ms")) "" else {
+                val ms = (result.opt("updated_ms") as? Number)?.toDouble() ?: return@withLock previous.assets()
+                if (ms < 0 || ms >= 9007199254740992.0 || ms != ms.toLong().toDouble()) return@withLock previous.assets()
+                ms.toLong().toString()
+            }
+            val files = previous.files.toMutableMap()
+            val variants = if (avatar.isNull("video_variants")) null else avatar.getJSONObject("video_variants")
+            for (kind in kinds) {
+                val still = kind == "still"
+                if (still && avatar.isNull("image")) continue // A new still may be pending.
+                if (!still && variants == null) continue
+                if (!still && variants!!.isNull(kind)) {
+                    files.remove(kind)
+                    continue
+                }
+                val urls = if (still) avatar.getJSONObject("image") else variants!!.getJSONObject(kind)
+                val source = url(urls, preferLight)
+                val size = if (still) renditionSize(avatar.optJSONObject("still_renditions"), stillEdge) else null
+                val path = if (size != null) "$source&size=$size&format=webp" else source
+                val old = previous.files[kind]
+                if (!shouldFetchAsset(path, old?.url.orEmpty(), old?.file, revision, previous.revision)) continue
+                if (!session.isOwned()) return@withLock AvatarAssets()
+                val extension = if (still) "bin" else "mp4"
+                val dir = avatarDir(baseDir).apply { mkdirs() }
+                val target = File(dir, "$kind-${UUID.randomUUID()}.$extension")
+                staged.add(target)
+                files[kind] = download(session, path, target, if (still) MAX_STILL_BYTES else MAX_CLIP_BYTES, old)
+            }
+            val updated = Cache(ownerKey, revision, files)
+            if (updated == previous) return@withLock previous.assets()
+            synchronized(diskLock) {
+                if (!session.isOwned()) return@withLock AvatarAssets()
+                if (files.values.any { !it.file.isFile }) return@withLock previous.assets()
+                save(baseDir, updated)
+                val keep = files.values.map { it.file }.toSet()
+                staged.removeAll(keep)
+                previous.files.values.filter { it.file !in keep }.forEach { it.file.delete() }
+            }
+            updated
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "GET $IDENTITY_PATH failed: ${e.message}")
-            return@withLock existing
-        }
-        if (status !in 200..299 || body.isEmpty()) {
-            Log.w(TAG, "GET $IDENTITY_PATH returned HTTP $status")
-            return@withLock existing
-        }
-        val root = try {
-            JSONObject(String(body, Charsets.UTF_8))
         } catch (_: Exception) {
-            return@withLock existing
+            return@withLock if (session.isOwned()) previous.assets() else AvatarAssets()
+        } finally {
+            staged.forEach { it.delete() }
         }
-        if (!root.optBoolean("ok", false)) return@withLock existing
-        val result = root.optJSONObject("result") ?: return@withLock existing
-        val avatar = result.optJSONObject("avatar") ?: return@withLock existing
-        val revision = if (result.has("updated_ms") && !result.isNull("updated_ms")) {
-            result.optLong("updated_ms", 0L).toString()
-        } else {
-            ""
-        }
-
-        val stillUrl = pickAppearanceUrl(avatar.optJSONObject("image"))
-        val videoVariants = avatar.optJSONObject("video_variants")
-        val idleUrl = pickAppearanceUrl(videoVariants?.optJSONObject("idle"))
-        val wakingUrl = pickAppearanceUrl(videoVariants?.optJSONObject("waking"))
-        val workingUrl = pickAppearanceUrl(videoVariants?.optJSONObject("working"))
-
-        if (revision != existing.revision || !existing.hasAnyMedia) {
-            Log.i(
-                TAG,
-                "Identity synced rev=$revision (cached=${existing.revision}) still=${stillUrl != null} idle=${idleUrl != null} waking=${wakingUrl != null} working=${workingUrl != null}"
-            )
-        }
-
-        if (!session.isOwned()) return@withLock existing
-        val dir = avatarDir(baseDir)
-
-        var stillFile = existing.stillFile
-        var idleFile = existing.idleClip
-        var wakingFile = existing.wakingClip
-        var workingFile = existing.workingClip
-        var stillVersion = existing.stillVersion
-        var idleVersion = existing.idleVersion
-        var savedStillUrl = cached.stillUrl
-        var savedIdleUrl = cached.idleUrl
-        var savedWakingUrl = cached.wakingUrl
-        var savedWorkingUrl = cached.workingUrl
-        var anyUpdated = false
-        var anyDownloadFailed = false
-
-        fun writeManifestLocked(rev: String) {
-            stillFile = stillFile?.takeIf { it.isFile && it.length() > 0L }
-            idleFile = idleFile?.takeIf { it.isFile && it.length() > 0L }
-            wakingFile = wakingFile?.takeIf { it.isFile && it.length() > 0L }
-            workingFile = workingFile?.takeIf { it.isFile && it.length() > 0L }
-            if (stillFile == null) stillVersion = 0L
-            if (idleFile == null) idleVersion = 0L
-            val manifest = JSONObject()
-                .put("owner_key", ownerKey)
-                .put("revision", rev)
-                .put("still_url", if (stillFile != null) savedStillUrl else "")
-                .put("idle_url", if (idleFile != null) savedIdleUrl else "")
-                .put("waking_url", if (wakingFile != null) savedWakingUrl else "")
-                .put("working_url", if (workingFile != null) savedWorkingUrl else "")
-                .put("has_still", stillFile != null)
-                .put("has_idle", idleFile != null)
-                .put("has_waking", wakingFile != null)
-                .put("has_working", workingFile != null)
-                .put("still_version", if (stillFile != null) stillVersion else 0L)
-                .put("idle_version", if (idleFile != null) idleVersion else 0L)
-            writeAtomic(manifestFile(baseDir), manifest.toString().toByteArray(Charsets.UTF_8))
-        }
-
-        if (stillUrl == null) {
-            val aborted = synchronized(diskLock) {
-                if (!session.isOwned()) return@synchronized true
-                clearCacheUnlessOwnerLocked(baseDir, ownerKey)
-                val stale = File(dir, "still.bin")
-                if (stale.exists()) stale.delete()
-                if (stillFile != null || stillVersion != 0L || savedStillUrl.isNotEmpty()) {
-                    stillFile = null
-                    stillVersion = 0L
-                    savedStillUrl = ""
-                    anyUpdated = true
-                    if (manifestFile(baseDir).isFile) writeManifestLocked(existing.revision)
-                }
-                false
-            }
-            if (aborted) return@withLock existing
-        } else if (shouldFetchAsset(stillUrl, cached.stillUrl, stillFile, revision, existing.revision)) {
-            val bytes = downloadAvatarFile(session, stillUrl, MAX_STILL_BYTES)
-            val aborted = synchronized(diskLock) {
-                if (!session.isOwned()) return@synchronized true
-                clearCacheUnlessOwnerLocked(baseDir, ownerKey)
-                if (bytes != null) {
-                    dir.mkdirs()
-                    val target = File(dir, "still.bin")
-                    writeAtomic(target, bytes)
-                    stillFile = target
-                    stillVersion = versionSeq.incrementAndGet()
-                    savedStillUrl = stillUrl
-                    anyUpdated = true
-                    writeManifestLocked(existing.revision)
-                    Log.i(TAG, "Saved avatar still (${bytes.size} bytes, v=$stillVersion)")
-                } else {
-                    anyDownloadFailed = true
-                }
-                false
-            }
-            if (aborted) return@withLock existing
-        }
-
-        suspend fun syncClip(
-            url: String?,
-            cachedUrl: String,
-            fileName: String,
-            current: File?,
-            onSaved: (File?, String, Boolean) -> Unit,
-        ): Boolean {
-            if (url == null) {
-                return synchronized(diskLock) {
-                    if (!session.isOwned()) return@synchronized false
-                    clearCacheUnlessOwnerLocked(baseDir, ownerKey)
-                    val stale = File(dir, fileName)
-                    if (stale.exists()) stale.delete()
-                    val changed = current != null || cachedUrl.isNotEmpty()
-                    onSaved(null, "", changed)
-                    if (changed && manifestFile(baseDir).isFile) writeManifestLocked(existing.revision)
-                    true
-                }
-            }
-            if (!shouldFetchAsset(url, cachedUrl, current, revision, existing.revision)) {
-                return true
-            }
-            val bytes = downloadAvatarFile(session, url, MAX_CLIP_BYTES)
-            return synchronized(diskLock) {
-                if (!session.isOwned()) return@synchronized false
-                clearCacheUnlessOwnerLocked(baseDir, ownerKey)
-                if (bytes == null) {
-                    anyDownloadFailed = true
-                } else {
-                    dir.mkdirs()
-                    val target = File(dir, fileName)
-                    writeAtomic(target, bytes)
-                    onSaved(target, url, true)
-                    writeManifestLocked(existing.revision)
-                    Log.i(TAG, "Saved avatar clip $fileName (${bytes.size} bytes)")
-                }
-                true
-            }
-        }
-
-        if (!syncClip(idleUrl, cached.idleUrl, "idle.mp4", idleFile) { file, savedUrl, changed ->
-                idleFile = file
-                if (changed) {
-                    idleVersion = if (file != null) versionSeq.incrementAndGet() else 0L
-                    savedIdleUrl = savedUrl
-                    anyUpdated = true
-                } else if (file == null) {
-                    idleVersion = 0L
-                }
-            }
-        ) return@withLock existing
-
-        if (!syncClip(wakingUrl, cached.wakingUrl, "waking.mp4", wakingFile) { file, savedUrl, changed ->
-                wakingFile = file
-                if (changed) {
-                    savedWakingUrl = savedUrl
-                    anyUpdated = true
-                }
-            }
-        ) return@withLock existing
-
-        if (!syncClip(workingUrl, cached.workingUrl, "working.mp4", workingFile) { file, savedUrl, changed ->
-                workingFile = file
-                if (changed) {
-                    savedWorkingUrl = savedUrl
-                    anyUpdated = true
-                }
-            }
-        ) return@withLock existing
-
-        val persistedRevision = if (anyDownloadFailed) existing.revision else revision
-        val finalAssets = synchronized(diskLock) {
-            if (!session.isOwned()) return@withLock existing
-            clearCacheUnlessOwnerLocked(baseDir, ownerKey)
-            stillFile = stillFile?.takeIf { it.isFile && it.length() > 0L }
-            idleFile = idleFile?.takeIf { it.isFile && it.length() > 0L }
-            wakingFile = wakingFile?.takeIf { it.isFile && it.length() > 0L }
-            workingFile = workingFile?.takeIf { it.isFile && it.length() > 0L }
-            if (stillFile == null) stillVersion = 0L
-            if (idleFile == null) idleVersion = 0L
-            val manifestChanged = anyUpdated ||
-                persistedRevision != existing.revision ||
-                savedStillUrl != cached.stillUrl ||
-                savedIdleUrl != cached.idleUrl ||
-                savedWakingUrl != cached.wakingUrl ||
-                savedWorkingUrl != cached.workingUrl
-            if (manifestChanged) {
-                dir.mkdirs()
-                writeManifestLocked(persistedRevision)
-            }
-            AvatarAssets(
-                revision = persistedRevision,
-                stillFile = stillFile,
-                idleClip = idleFile,
-                wakingClip = wakingFile,
-                workingClip = workingFile,
-                stillVersion = stillVersion,
-                idleVersion = idleVersion,
-                ownerKey = ownerKey,
-            )
-        }
-        if (anyUpdated || persistedRevision != existing.revision) {
-            onUpdate(finalAssets)
-        }
-        finalAssets
+        next.assets().also(onUpdate)
     }
 }

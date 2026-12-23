@@ -24,8 +24,16 @@ internal fun exerciseLink(port: Int): JSONObject = runBlocking {
             listOf(Command("test.echo", "Echo", mapOf("text" to Parameter(JsonType.STRING, "text"))) { it },
                 soundPlayCommand(object : SoundPlayer {
                     override var state = SoundPlayer.State.IDLE
-                    override suspend fun play(mp3: ByteArray, limitMs: Int): Int {
-                        check(mp3.contentEquals("test audio".toByteArray()) && limitMs == 30_000)
+                    override var interruptions = 0L
+                    override suspend fun play(mp3: ByteArray, limitMs: Int, beforeStart: () -> Unit): Int {
+                        if (mp3.contentEquals("stop".encodeToByteArray())) interruptions++
+                        beforeStart()
+                        check(limitMs == 30_000)
+                        if (mp3.size == 65540 || mp3.size == 524288) {
+                            check(mp3.indices.all { mp3[it] == (it / 65536 + 1).toByte() })
+                            return 31_000
+                        }
+                        check(mp3.contentEquals("test audio".toByteArray()))
                         state = SoundPlayer.State.BUSY
                         return 42
                     }
@@ -61,6 +69,7 @@ internal fun exerciseLink(port: Int): JSONObject = runBlocking {
             val audio = ByteArrayOutputStream()
             link.streamTts(reply.messageId) { audio.write(it) }
             link.exerciseStreamBoundaries()
+            link.exerciseVmData()
             link.exerciseAvatar(dir)
             link.exerciseChat()
             link.exerciseVideo()
@@ -107,4 +116,28 @@ private suspend fun LinkSession.exerciseStreamBoundaries() {
     check(stream.readChunk()!!.decodeToString() == "after upload" && stream.readChunk() == null)
     stream.close()
     stream.close()
+}
+
+/** The generic VM requests in the SDK usage guide. The peer holds everything in memory. */
+private suspend fun LinkSession.exerciseVmData() {
+    val (status, body) = request("GET", "/chat/history?limit=1")
+    check(status == 200 && strictObject(body.decodeToString()).getJSONArray("chat_events").length() == 1)
+    val ranged = streamHttp("GET", "/fs/raw/gadget-data/a%20b.bin",
+        headers = listOf(NoiseHeader("Range", "bytes=65536-65539"))) { code, stream ->
+        check(code == 206 && stream.responseHeaders.contains(NoiseHeader("Content-Range", "bytes 65536-65539/65540")))
+        val bytes = ByteArrayOutputStream()
+        while (true) bytes.write(stream.readChunk() ?: break)
+        bytes.toByteArray()
+    }
+    check(ranged.contentEquals(byteArrayOf(1, 2, 3, 4)))
+    val multipart = ByteArrayOutputStream()
+    for ((name, value) in mapOf("path" to "gadget-data/a b.bin", "overwrite" to "false", "create_parent" to "true")) {
+        multipart.write("--test\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".encodeToByteArray())
+    }
+    multipart.write(("--test\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a b.bin\"\r\n" +
+        "Content-Type: application/octet-stream\r\n\r\n").encodeToByteArray())
+    multipart.write(ByteArray(70_000) { it.toByte() })
+    multipart.write("\r\n--test--\r\n".encodeToByteArray())
+    check(request("POST", "/fs/upload", multipart.toByteArray(),
+        listOf(NoiseHeader("Content-Type", "multipart/form-data; boundary=test"))).first == 201)
 }

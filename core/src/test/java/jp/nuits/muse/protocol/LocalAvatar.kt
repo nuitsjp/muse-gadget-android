@@ -18,4 +18,18 @@ internal suspend fun LinkSession.exerciseAvatar(base: File) {
     val bytes = last.idleClip!!.readBytes()
     check(last.revision == "8" && bytes.size == 8 * 1024 * 1024 && updates == 2)
     check(bytes.indices.all { bytes[it].toInt() == it / 262144 + 1 })
+    val set = sync()
+    check(set.revision == "9" && set.stillFile!!.readText() == "picture")
+    check(set.idleClip!!.readText() == "idle" && set.wakingClip!!.readText() == "waking" &&
+        set.workingClip!!.readText() == "working")
+    val unchanged = sync()
+    check(unchanged == set.copy(revision = "10"))
+    val beforeFailure = manifest.readText()
+    check(sync() == unchanged && manifest.readText() == beforeFailure)
+    check(AvatarSync.loadCached(base, "device") == unchanged && set.stillFile!!.readText() == "picture")
+    check(manifest.parentFile!!.listFiles()!!.size == 5)
+    val removed = sync()
+    check(removed.revision == "12" && removed.stillFile == set.stillFile && removed.workingClip == null)
+    check(sync() == removed)
+    check(AvatarSync.loadCached(base, "other").hasAnyMedia.not())
 }

@@ -545,7 +545,8 @@ def verify_reply(kt: KotlinHelper, sdk_dir: Path) -> None:
 
 
 def verify_turns(kt: KotlinHelper) -> None:
-    from musegadget.muse_turn import MuseTurn, ReplayScope
+    from musegadget.muse_turn import AgentStatus, MuseTurn, ReplayScope, Reply
+    import time
 
     def live(name, mid=None, parent=None, op="event", **fields):
         payload = {"session_id": "side", "message_id": mid, "parent_message_id": parent, **fields}
@@ -570,18 +571,32 @@ def verify_turns(kt: KotlinHelper) -> None:
         live("delta.message_start", "r3", "u3"), live("delta.text_append", "r3", "r3", text="Three"),
         live("message.assistant", "assistant-msg-r3", "u3", display_text="Three!"),
         live("task.status", task_id="root", status="completed"),
+        {"op": "retire"}, {"op": "open", "ignore": 10000},
+        live("agent.status", parent="u4", activity_code="thinking", activity_text="考え\x00中"),
+        {"op": "ack", "ack": "u4"}, live("delta.text_append", "late4", text="old"),
+        live("delta.message_done", "assistant-msg-late4", "u4", display_text="old"),
+        live("delta.text_append", "r4", "u4", text="draft"),
+        {"op": "abandon", "message_id": "assistant-msg-r4"},
+        live("agent.status", parent="u4", activity_code="online"),
+        live("message.assistant", "assistant-msg-r4", "u4", display_text="fixed"),
+        live("message.assistant", "r4", "u4", display_text=""),
+        live("task.status", parent="u4", status="completed"),
     ]
     scope = ReplayScope()
     expected = []
     for step in steps:
         op = step["op"]
         ack = {"message_id": step.get("ack"), "is_thread": True, "session_id": "side"}
+        changes = []
         if op == "open":
-            turn = MuseTurn("side", owns_chat=True, replay_scope=scope)
+            turn = MuseTurn("side", owns_chat=True, replay_scope=scope,
+                            ignore_parentless_until=time.monotonic() + step.get("ignore", 0) / 1000)
         elif op == "event":
-            turn.feed(step["value"])
+            changes = turn.feed(step["value"])
+        elif op == "abandon":
+            turn.abandon_reply(step["message_id"])
         elif op == "ack":
-            turn.acknowledge(ack, follow_up=step.get("follow_up", False))
+            changes = turn.acknowledge(ack, follow_up=step.get("follow_up", False))
         elif op == "expect":
             turn.expect_follow_up()
         elif op == "retire":
@@ -590,7 +605,11 @@ def verify_turns(kt: KotlinHelper) -> None:
             scope.observe_idle(step["value"], "side")
         elif op == "stop":
             scope.retire_request(ack)
-        expected.append({"replies": [[key, r.text, r.done, r.bound] for key, r in turn.replies.items()],
+        events = [["reply", e.message_id] if isinstance(e, Reply) else
+                  ["status", e.activity_code, e.activity_text] if isinstance(e, AgentStatus) else ["finished"]
+                  for e in changes]
+        expected.append({"replies": [[key, r.text, r.done, r.bound, r.streamed] for key, r in turn.replies.items()],
+                         "events": events,
                          "complete": turn.complete(turn.last_activity), "terminal": turn.task_finished})
 
     actual = kt.call("turns", {"steps": steps})["states"]

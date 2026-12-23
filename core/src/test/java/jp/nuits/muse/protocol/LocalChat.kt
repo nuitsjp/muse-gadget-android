@@ -54,4 +54,42 @@ internal suspend fun LinkSession.exerciseChat() {
     streamTts("old/?") { mp3.add(it.decodeToString()) }
     check(mp3 == listOf("legacy"))
     check(runCatching { streamTts("unavailable") { error("503 is not audio") } }.exceptionOrNull() is IOException)
+    exerciseWaits()
+}
+
+private suspend fun LinkSession.exerciseWaits() {
+    val text = ChatMessage.Text("hello")
+    val denied = sendAndWait(text, "denied")
+    check(denied.sent == ChatSendState.NOT_SENT && denied.problem == ChatProblem.REFUSED)
+    coroutineScope {
+        val first = async(start = CoroutineStart.UNDISPATCHED) { sendAndWait(text, "wait-unknown", 700) }
+        val queued = sendAndWait(text, "wait-unknown", 100)
+        check(queued.sent == ChatSendState.NOT_SENT && queued.problem == ChatProblem.TIMEOUT)
+        val lost = first.await()
+        check(lost.sent == ChatSendState.UNKNOWN && lost.problem == ChatProblem.TIMEOUT)
+    }
+    check(sendAndWait(text, "wait-refused").sent == ChatSendState.REJECTED)
+    check(sendAndWait(text, "wait-mismatch").problem == ChatProblem.INVALID_RESPONSE)
+    check(sendAndWait(text, "wait-limit", 2000).problem == ChatProblem.REPLY_LIMIT)
+    for (case in listOf("wait-timeout", "wait-closed")) {
+        val result = sendAndWait(text, case, 500)
+        check(result.sent == ChatSendState.ACKNOWLEDGED && result.partial && result.reply == "draft") { "$case $result" }
+        check(result.problem == if (case == "wait-timeout") ChatProblem.TIMEOUT else ChatProblem.STREAM_ENDED)
+    }
+    check(sendAndWait(text, "wait-fresh", 2000).reply == "new")
+    check(sendAndWait(text, "wait-failed", 2000).problem == ChatProblem.TASK_FAILED)
+    val empty = sendAndWait(text, "wait-empty", 5000)
+    check(empty.problem == null && empty.reply == "" && !empty.partial)
+    for ((name, input) in listOf(
+        "wait-text" to text,
+        "wait-image" to ChatMessage.Image("PNG".encodeToByteArray(), "image/png", "caption"),
+        "wait-wav" to ChatMessage.Voice("RIFF".encodeToByteArray()),
+    )) {
+        val events = mutableListOf<TurnEvent>()
+        val result = sendAndWait(input, name, 2000) { events.add(it) }
+        check(result.receipt?.sessionId == name && result.sent == ChatSendState.ACKNOWLEDGED)
+        check(result.reply == "corrected\n\nanswer" && !result.partial && result.problem == null)
+        check(result.replies.first().streamed == "draft")
+        check(events.first() == AgentStatus("working", "Thinking") && events.last() == TaskFinished("completed"))
+    }
 }

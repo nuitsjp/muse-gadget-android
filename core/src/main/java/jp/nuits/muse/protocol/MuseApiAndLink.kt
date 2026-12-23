@@ -44,7 +44,6 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 data class MuseVmEntry(
     val vmUrl: String,
@@ -585,10 +584,13 @@ class DuplexNoiseStream internal constructor(
     private val service: NoiseServiceType,
     private val maxBufferBytes: Int,
     maxBufferChunks: Int = 256,
+    private val coalesce: Boolean = false,
 ) {
     private val order = ResponseOrder()
-    private val buffered = AtomicInteger()
-    private val chunks = Channel<ByteArray>(capacity = maxBufferChunks)
+    private var buffered = 0
+    internal class Chunk(val bytes: ByteArray, var size: Int = bytes.size)
+    private val chunks = Channel<Chunk>(capacity = if (coalesce) Channel.UNLIMITED else maxBufferChunks)
+    private var tail: Chunk? = null
     private val responseReady = CompletableDeferred<Int>()
     @Volatile private var failure: Throwable? = null
     @Volatile private var closed = false
@@ -610,10 +612,22 @@ class DuplexNoiseStream internal constructor(
                 responseReady.complete(value.status)
             }
             if (data.isNotEmpty()) {
-                val tooLarge = buffered.addAndGet(data.size) > maxBufferBytes
-                if (tooLarge || chunks.trySend(data).isFailure) {
-                    buffered.addAndGet(-data.size)
-                    throw if (tooLarge) ResponseSizeException() else IOException("Response stream buffer full")
+                if (data.size > maxBufferBytes - buffered) throw ResponseSizeException()
+                buffered += data.size
+                if (coalesce) {
+                    var offset = 0
+                    while (offset < data.size) {
+                        val last = tail
+                        val part = last ?: Chunk(ByteArray(minOf(maxBufferBytes, 16 * 1024)), 0)
+                        val n = minOf(part.bytes.size - part.size, data.size - offset)
+                        data.copyInto(part.bytes, part.size, offset, offset + n)
+                        offset += n
+                        part.size += n
+                        tail = part.takeIf { it.size < it.bytes.size }
+                        if (last == null && chunks.trySend(part).isFailure) throw IOException("Stream already closed")
+                    }
+                } else if (chunks.trySend(Chunk(data)).isFailure) {
+                    throw IOException("Response stream buffer full")
                 }
             }
             if (ended) chunks.close()
@@ -654,14 +668,18 @@ class DuplexNoiseStream internal constructor(
 
     internal val onChunk get() = chunks.onReceiveCatching
 
-    internal fun takeChunk(result: ChannelResult<ByteArray>): ByteArray? {
+    @Synchronized internal fun takeChunk(result: ChannelResult<Chunk>): ByteArray? {
+        if (coalesce) ensureOpen()
         if (closed) throw IOException("Request stream closed")
         if (result.isClosed) {
             ensureOpen()
             result.exceptionOrNull()?.let { throw it }
             return null
         }
-        return result.getOrNull()?.also { buffered.addAndGet(-it.size) }
+        val part = result.getOrThrow()
+        if (tail === part) tail = null
+        buffered -= part.size
+        return if (part.size == part.bytes.size) part.bytes else part.bytes.copyOf(part.size)
     }
 
     suspend fun sendBody(data: ByteArray, endBody: Boolean = false, beforeEncryptCheck: (() -> Unit)? = null) {
@@ -697,11 +715,14 @@ class DuplexNoiseStream internal constructor(
         closed = true
         responseReady.completeExceptionally(IOException("Stream closed"))
         chunks.cancel()
-        endLock.withLock {
-            if (!closeComplete) {
-                if (!(ended && eofSent)) session.publishReset(streamId, service)
-                session.removeStream(streamId)
-                closeComplete = true
+        synchronized(this) { tail = null }
+        withContext(NonCancellable) {
+            endLock.withLock {
+                if (!closeComplete) {
+                    if (!(ended && eofSent)) session.resetStream(streamId, service)
+                    session.removeStream(streamId)
+                    closeComplete = true
+                }
             }
         }
     }
@@ -767,7 +788,7 @@ class LinkSession(
     }
 
     // Parentless answers cannot be attributed to two outstanding sends on the same chat.
-    internal suspend fun withChatLock(sessionId: String?, action: suspend () -> List<ChatReply>): List<ChatReply> {
+    internal suspend fun <T> withChatLock(sessionId: String?, action: suspend () -> T): T {
         val wait = synchronized(chatWaits) {
             chatWaits.getOrPut(sessionId, ::ChatWait).also { it.users++ }
         }
@@ -1160,17 +1181,42 @@ class LinkSession(
         service: NoiseServiceType = NoiseServiceType.DAEMON,
         maxBufferBytes: Int = 2 * 1024 * 1024,
         maxBufferChunks: Int = 256,
+        coalesce: Boolean = false,
     ): DuplexNoiseStream {
         require(maxBufferBytes > 0 && maxBufferChunks > 0)
         var stream: DuplexNoiseStream? = null
         sendEncrypted {
             val enc = transport.startStreamRequest(method, path, service, headers)
-            val s = DuplexNoiseStream(this, enc.streamId, service, maxBufferBytes, maxBufferChunks)
+            val s = DuplexNoiseStream(this, enc.streamId, service, maxBufferBytes, maxBufferChunks, coalesce)
             streams[enc.streamId] = s
             stream = s
             enc.frames
         }
         return stream!!
+    }
+
+    /** Read a bounded HTTP response, including non-2xx status and headers. Cancel unfinished reads on exit. */
+    suspend fun <T> streamHttp(
+        method: String,
+        path: String,
+        body: ByteArray = byteArrayOf(),
+        headers: List<NoiseHeader> = emptyList(),
+        maxBufferBytes: Int = 1024 * 1024,
+        consume: suspend (status: Int, stream: DuplexNoiseStream) -> T,
+    ): T {
+        val stream = openStreamRequest(method, path, headers + listOf(
+            NoiseHeader("x-request-id", UUID.randomUUID().toString()), NoiseHeader("x-app-id", "musegadget")
+        ), maxBufferBytes = maxBufferBytes, coalesce = true)
+        try {
+            if (body.isEmpty()) stream.halfClose()
+            for (offset in body.indices step REQUEST_CHUNK_BYTES) {
+                val end = minOf(offset + REQUEST_CHUNK_BYTES, body.size)
+                stream.sendBody(body.copyOfRange(offset, end), endBody = end == body.size)
+            }
+            return consume(withTimeout(60_000) { stream.awaitStatus() }, stream)
+        } finally {
+            stream.close()
+        }
     }
 
     internal suspend fun sendStreamChunk(

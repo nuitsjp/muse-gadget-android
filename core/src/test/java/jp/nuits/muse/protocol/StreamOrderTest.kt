@@ -82,4 +82,20 @@ class StreamOrderTest {
         for (piece in pieces.drop(1)) assertNull(decoder.decode(piece))
         assertArrayEquals(data, decoder.decode(pieces[0]))
     }
+
+    @Test fun httpCoalescesByBytesAndEnforcesBudgetIndependently() = runBlocking {
+        fun response(limit: Int) = DuplexNoiseStream(link, 3L, NoiseServiceType.DAEMON, limit, coalesce = true)
+        val http = response(1 shl 20)
+        http.onFrame(head())
+        repeat(20_000) { http.onFrame(data()) }
+        assertArrayEquals(ByteArray(16_384) { 1 }, http.readChunk())
+        assertArrayEquals(ByteArray(3616) { 1 }, http.readChunk())
+        http.onFrame(ServiceFrameValue.BodyChunk(ByteArray(1 shl 20), true))
+        repeat(64) { assertEquals(16384, http.readChunk()!!.size) }
+        assertNull(http.readChunk())
+        val slow = response(2)
+        slow.onFrame(head())
+        repeat(3) { slow.onFrame(data()) }
+        assertTrue(runCatching { slow.readChunk() }.exceptionOrNull() is ResponseSizeException)
+    }
 }
