@@ -755,6 +755,8 @@ class LinkSession(
     private val handshakeTimeoutMs: Long = 20_000L,
     private val noiseUrlOverride: String? = null,
     private val commandSlots: CommandSlots = CommandSlots(),
+    /** Receives a registered name (or "unknown") and received, started, ok, dropped or an error code. */
+    private val onCommandEvent: (name: String, event: String) -> Unit = { _, _ -> },
 ) {
     companion object {
         private val nextSessionSeq = java.util.concurrent.atomic.AtomicLong(0L)
@@ -1048,7 +1050,7 @@ class LinkSession(
             enc.frames
         }
         registerReqId = UUID.randomUUID().toString()
-        dispatcher = CommandDispatcher(device, commands(), registerReqId, commandSlots)
+        dispatcher = CommandDispatcher(device, commands(), registerReqId, commandSlots, onCommandEvent)
         if (dispatcher.omitted.isNotEmpty()) onCommandsOmitted(dispatcher.omitted)
         val regMsg = dispatcher.registration
         val payload = ControlFraming.encodeMessage(regMsg)
@@ -1117,7 +1119,7 @@ class LinkSession(
             } else if (event == "link.unpaired" || event == "node.unpaired" || method == "link.unpaired") {
                 throw UnpairedSignal()
             } else if (registered.isCompleted && method == "link.invoke") {
-                val id = msg.opt("id") as? String ?: continue
+                val id = msg.opt("id") as? String ?: ""
                 val name = msg.opt("command") as? String ?: ""
                 val params = msg.opt("params") ?: JSONObject()
                 scope.launch {

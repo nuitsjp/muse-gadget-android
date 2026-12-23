@@ -101,6 +101,7 @@ suspend fun ask(store: GadgetStateStore, thread: String, message: String): Strin
 - 名前はドット区切りの小文字英数字と下線で、各部分は英字から始めます。全体で64文字以内です。`system.`、`file.`、`device.`、`link.` は予約されています。SDK は `device.health` を登録し、`guide` があるときに `device.guide` も登録します。
 - 実行制限は1〜600,000 ms、既定30,000 ms です。登録時のみ5,000 ms を加えます。登録全体が256 KiB を超える定義は実行対象からも外し、`onCommandsOmitted` で通知します。応答全体が96 KiB を超えた場合はエラーを返します。引数は必須・任意の型を確認し、宣言した項目だけを渡します。
 - `LinkSession.run` はインスタンスごとに1回だけ呼びます。送信失敗時は接続を破棄するため、再接続には新しいインスタンスを作ります。
+- `LinkSession` の任意の `onCommandEvent` では操作名と結果を確認できます。要求受信時は `received`、引数の検査後にアプリの処理を呼ぶときは `started`、処理後は `ok`、応答を破棄した場合は `dropped`、拒否時はエラーコードです。登録外の操作名は `unknown` です。引数と応答本文は通知しません。独自のエラーコードには個人情報を含めず、コールバックは短時間で終了してください。
 - 常時接続は `GadgetService(store, device, commands = { listOf(read) })` をアプリのコルーチンで `run()` し、終了時に `stop()` を呼びます。現在の登録済み接続は `session` で参照できます。`LinkSession` を直接作り直す場合は同一の `CommandSlots` を渡すと、切断前の実行も含めて同時4件に制限できます。
 - 障害報告は任意です。常駐サービスの実行全体を `store.crashReports.trackService { ... }` で囲み、同じ `crashReports` を Link に渡します。処理から漏れた例外の回数を記録し、次の登録成功後に送ります。例外の本文やスタックは送りません。`GadgetService` では `reportCrashes = true` でこれを有効化できます。同一の起動中に終了記録を残せなかった場合は原因を推定せずに扱います。
 

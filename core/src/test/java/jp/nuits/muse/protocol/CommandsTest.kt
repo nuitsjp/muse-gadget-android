@@ -11,6 +11,31 @@ class CommandsTest {
         capabilities = JSONObject().put("audio", true))
     private fun cmd(name: String, ms: Long = 30_000) = Command(name, "test", timeoutMs = ms) { it }
 
+    @Test fun observesReceiptValidationAndExecutionWithoutArgumentsOrUnknownNames() = runBlocking {
+        val events = mutableListOf<String>()
+        val cmd = Command("chat.switch", "switch", required = mapOf("name" to Parameter(JsonType.STRING, "name"))) {
+            if (it.getString("name") == "denied") throw CommandFailure("unknown_chat", "private")
+            it
+        }
+        val dispatcher = CommandDispatcher(device, listOf(cmd), "id", onCommandEvent = { name, event ->
+            events += "$name $event"
+            if (event == "started") error("observer failure")
+        })
+        suspend fun invoke(name: String, params: Any) = dispatcher.dispatch("secret", name, params) { true }!!
+        assertFalse(invoke("private.name", "raw").getBoolean("ok"))
+        assertFalse(invoke("chat.switch", JSONObject()).getBoolean("ok"))
+        assertFalse(invoke("chat.switch", JSONObject().put("name", "denied")).getBoolean("ok"))
+        assertTrue(invoke("chat.switch", JSONObject().put("name", "private")).getBoolean("ok"))
+        assertNull(dispatcher.dispatch("", "chat.switch", JSONObject()) { true })
+        assertEquals(listOf(
+            "unknown received", "unknown invalid_params",
+            "chat.switch received", "chat.switch invalid_params",
+            "chat.switch received", "chat.switch started", "chat.switch unknown_chat",
+            "chat.switch received", "chat.switch started", "chat.switch ok",
+            "chat.switch received", "chat.switch dropped",
+        ), events)
+    }
+
     @Test fun rejectsInvalidContracts() {
         for (name in listOf("system.run", "file.read", "device.guide", "link.result", "x", "a..b",
             "a.b-", "a.B", "1.a", "a." + "a".repeat(63))) {

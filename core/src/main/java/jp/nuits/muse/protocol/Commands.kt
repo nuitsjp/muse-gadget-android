@@ -59,7 +59,7 @@ class Command(
         .put("required", schema(required)).put("optional", schema(optional))
         .put("timeout_ms", timeoutMs + 5_000)
 
-    internal suspend fun execute(args: JSONObject): JSONObject {
+    internal suspend fun execute(args: JSONObject, onStart: () -> Unit = {}): JSONObject {
         val clean = JSONObject()
         for ((key, param) in required + optional) {
             if (!args.has(key) && key !in required) continue
@@ -69,6 +69,7 @@ class Command(
         }
         return try {
             val output = withTimeoutOrNull(timeoutMs) {
+                onStart()
                 handler(clean).also { currentCoroutineContext().ensureActive() }
             } ?: return failure("timeout", "command timed out")
             JSONObject().put("ok", true).put("payload", output)
@@ -100,6 +101,7 @@ internal class CommandDispatcher(
     commands: List<Command>,
     requestId: String,
     private val slots: CommandSlots = CommandSlots(),
+    private val onCommandEvent: (String, String) -> Unit = { _, _ -> },
 ) {
     private val accepted = mutableMapOf<String, Command>()
     val registration = device.registerMessage(requestId)
@@ -123,6 +125,28 @@ internal class CommandDispatcher(
     }
 
     suspend fun dispatch(id: String, name: String, params: Any?, owned: () -> Boolean): JSONObject? {
+        // Never expose a caller-supplied name, arguments, reply bodies or request IDs to diagnostics.
+        val label = if (name in accepted || name == "device.health" || name == "device.guide") name else "unknown"
+        fun report(event: String) {
+            try {
+                onCommandEvent(label, event)
+            } catch (_: Exception) {
+                // Observers must not affect command execution or replies.
+            }
+        }
+        report("received")
+        val reply = dispatchOwned(id, name, params, owned) { report("started") }
+        report(when {
+            reply == null -> "dropped"
+            reply.optBoolean("ok") -> "ok"
+            else -> reply.getJSONObject("error").getString("code")
+        })
+        return reply
+    }
+
+    private suspend fun dispatchOwned(
+        id: String, name: String, params: Any?, owned: () -> Boolean, onStart: () -> Unit,
+    ): JSONObject? {
         fun envelope(result: JSONObject) = result.put("id", id).put("method", "link.result")
         if (id.isEmpty() || !owned()) return null
         val result = when {
@@ -132,7 +156,7 @@ internal class CommandDispatcher(
                 currentCoroutineContext().ensureActive()
                 if (!owned()) return null
                 if (name == "device.health") JSONObject().put("ok", true).put("payload", deviceHealth())
-                else accepted[name]?.execute(params) ?: failure("unsupported", "unsupported command")
+                else accepted[name]?.execute(params, onStart) ?: failure("unsupported", "unsupported command")
             }
         }
         currentCoroutineContext().ensureActive()
