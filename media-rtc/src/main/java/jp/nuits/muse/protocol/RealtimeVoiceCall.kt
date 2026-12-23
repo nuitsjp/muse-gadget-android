@@ -29,6 +29,8 @@ interface VoicePcmSource {
     suspend fun nextFrame(): ByteArray?
     /** Live capture drops gated input. A finite source waits while the gate is closed. */
     val realtime: Boolean get() = false
+    /** Non-null only after local activation. Its pre-roll never counts as post-wake speech. */
+    val wakePreRollBytes: Int? get() = null
     /** Queued pre-roll / startup backlog bytes, or null if live unqueued capture. */
     fun backlogBytes(): Int? = null
 }
@@ -361,6 +363,7 @@ class RealtimeVoiceCall(
             if (joined == null) throw SocketTimeoutException("Voice worker shutdown timed out")
         }) {
             val started = monotonicMs()
+            source.wakePreRollBytes?.let(mic::armWake)
             playback = VoicePlayback(sink, halfDuplex, onEvent)
             if (stop.isCompleted) return@runOnce stop.await()
             // A suspended capture finalizer cannot delay explicit end-call past the join bound.

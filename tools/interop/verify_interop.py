@@ -598,6 +598,27 @@ def verify_turns(kt: KotlinHelper) -> None:
     print(f"PASS: ReplayScope and follow_up matched Python after each of {len(steps)} steps")
 
 
+def verify_wav(kt):
+    import io
+    import wave
+    for rate, channels, width in ((24000, 1, 2), (16000, 1, 2), (24000, 2, 2), (24000, 1, 1)):
+        pcm = bytes(range(251)) * 16
+        data = io.BytesIO()
+        with wave.open(data, "wb") as out:
+            out.setparams((channels, width, rate, 0, "NONE", "not compressed"))
+            out.writeframes(pcm)
+        result = kt.call("wav", {"data": b64e(data.getvalue())})
+        if (rate, channels, width) == (24000, 1, 2):
+            assert result["sizes"] == [1920, 1920, 176]
+            with wave.open(io.BytesIO(b64d(result["output"])), "rb") as wav:
+                assert wav.readframes(10000) == pcm
+                assert wav.getparams()[:4] == (1, 2, 24000, 2008)
+            assert kt.call("wav", {"data": b64e(data.getvalue()[:-1])})["invalid"]
+        else:
+            assert result["invalid"]
+    print("PASS: WAV 24 kHz, short final frame and invalid formats")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--commit", default=None, help="Override upstream SDK commit to verify against")
@@ -621,6 +642,7 @@ def main() -> None:
         from linux_reference import verify_linux
         verify_linux(kt, target_commit, args.linux_reference)
         verify_extra(kt, sdk_dir)
+        verify_wav(kt)
         verify_reply(kt, sdk_dir)
         verify_turns(kt)
         from link_peer import verify_link

@@ -65,6 +65,28 @@ private class Interop {
         val p = request.getJSONObject("payload")
         return when (op) {
             "local_voice" -> exerciseVoice(p)
+            "wav" -> kotlinx.coroutines.runBlocking {
+                val dir = java.nio.file.Files.createTempDirectory("pcm-interop").toFile()
+                try {
+                    val input = java.io.File(dir, "input.wav").apply { writeBytes(p.bytes("data")) }
+                    val out = java.io.File(dir, "output.wav")
+                    val sizes = mutableListOf<Int>()
+                    check(runCatching { jp.nuits.muse.audio.WavAudio(input, input) }.isFailure)
+                    jp.nuits.muse.audio.WavAudio(input, out).use { wav ->
+                        while (true) {
+                            val frame = wav.nextFrame() ?: break
+                            sizes.add(frame.size)
+                            wav.writePcm(frame)
+                        }
+                        wav.flushPcm()
+                    }
+                    result("output" to out.readBytes().b64(), "sizes" to sizes)
+                } catch (_: IllegalArgumentException) {
+                    result("invalid" to true)
+                } finally {
+                    dir.deleteRecursively()
+                }
+            }
             "local_link" -> exerciseLink(p.getInt("port"))
             "turns" -> {
                 val scope = ReplayScope()

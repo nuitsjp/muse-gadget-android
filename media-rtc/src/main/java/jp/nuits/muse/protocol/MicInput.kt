@@ -17,7 +17,7 @@ internal class MicInput(
     private val threshold: Int,
     collectStats: Boolean,
     speechTimeoutSec: Double? = null,
-    private val speechAfterBytes: Long = 0,
+    private var speechAfterBytes: Long = 0,
 ) {
     init {
         require(threshold in 0..32767) { "Mic threshold must be between 0 and 32767" }
@@ -30,6 +30,14 @@ internal class MicInput(
     private var quietBytes = speechTimeoutSec?.times(48000)
     @Volatile var noSpeech = false
         private set
+
+    fun armWake(preRollBytes: Int) {
+        require(preRollBytes in 0..48_000)
+        if (quietBytes == null) {
+            quietBytes = 5.0 * 48000
+            speechAfterBytes = preRollBytes.toLong()
+        }
+    }
 
     data class Frame(val pcm: ByteArray, val rms: Int, val active: Boolean, val muted: Boolean)
 

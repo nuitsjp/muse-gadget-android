@@ -3,6 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <fcntl.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "ww_runner.h"
 
@@ -16,6 +20,7 @@ typedef struct {
     ww_runner_t *runner;
     muse_ww_resampler_t *resampler;
     float peak_score;
+    uint8_t *model; /* ww_runner borrows this until destroy. */
 } jni_ww_ctx_t;
 
 static void on_score_cb(void *user_ctx, float probability) {
@@ -25,36 +30,73 @@ static void on_score_cb(void *user_ctx, float probability) {
     }
 }
 
+/* Open once, without blocking on special files. Zero bytes would select the bundled model. */
+static size_t read_model(JNIEnv *env, jbyteArray path, jni_ww_ctx_t *ctx) {
+    jsize n = (*env)->GetArrayLength(env, path);
+    if (n < 1 || n >= 4096) return 0;
+    char name[4096];
+    (*env)->GetByteArrayRegion(env, path, 0, n, (jbyte *)name);
+    if ((*env)->ExceptionCheck(env) || memchr(name, 0, (size_t)n)) return 0;
+    name[n] = 0;
+    int fd = open(name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return 0;
+    struct stat st;
+    size_t size = 0;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= 4 * 1024 * 1024) {
+        size_t expected = (size_t)st.st_size;
+        ctx->model = malloc(expected);
+        if (ctx->model) {
+            while (size < expected) {
+                ssize_t count = read(fd, ctx->model + size, expected - size);
+                if (count <= 0) break;
+                size += (size_t)count;
+            }
+            uint8_t extra;
+            if (size != expected || read(fd, &extra, 1) != 0) size = 0;
+        }
+    }
+    close(fd);
+    return size;
+}
+
 JNIEXPORT jlong JNICALL
 Java_jp_nuits_muse_wakeword_MuseWakeWordNative_nativeCreate(
     JNIEnv *env,
     jclass clazz,
-    jint sensitivity
+    jint sensitivity,
+    jbyteArray model_path
 ) {
-    (void)env;
     (void)clazz;
     if (sensitivity < WW_SENSITIVITY_LOW || sensitivity > WW_SENSITIVITY_HIGH) {
-        sensitivity = WW_SENSITIVITY_DEFAULT;
+        return 0;
     }
     jni_ww_ctx_t *ctx = (jni_ww_ctx_t *)calloc(1, sizeof(jni_ww_ctx_t));
     if (ctx == NULL) {
         return 0;
     }
+    size_t size = model_path ? read_model(env, model_path, ctx) : 0;
+    if (model_path && !size) {
+        free(ctx->model);
+        free(ctx);
+        return 0;
+    }
     ww_config_t cfg = {
-        .model = NULL,
-        .model_len = 0,
+        .model = ctx->model,
+        .model_len = size,
         .sample_rate_hz = 16000,
         .sensitivity = (ww_sensitivity_t)sensitivity,
         .vad = WW_VAD_ENERGY,
     };
     ctx->runner = ww_runner_create(&cfg);
     if (ctx->runner == NULL) {
+        free(ctx->model);
         free(ctx);
         return 0;
     }
     ctx->resampler = muse_ww_resampler_create();
     if (ctx->resampler == NULL) {
         ww_runner_destroy(ctx->runner);
+        free(ctx->model);
         free(ctx);
         return 0;
     }
@@ -82,6 +124,7 @@ Java_jp_nuits_muse_wakeword_MuseWakeWordNative_nativeDestroy(
         ww_runner_destroy(ctx->runner);
         ctx->runner = NULL;
     }
+    free(ctx->model);
     free(ctx);
 }
 

@@ -101,6 +101,21 @@ class VoicePlaybackTest {
         assertThrows(IllegalArgumentException::class.java) { playback.audio(audio, sound, true, "a") }
     }
 
+    @Test fun defaultFalseWakeGuardStartsAfterThePreRollAndOnlyForVoiceActivation() {
+        val wake = MicInput(0, false)
+        val manual = MicInput(0, false)
+        wake.armWake(48_000)
+        repeat(150) { index ->
+            val data = if (index < 25) sound else quiet
+            val frame = wake.prepare(data, false, 40L * index)
+            assertFalse(wake.noSpeech)
+            wake.sent(frame, false, 1920L * index)
+            manual.sent(frame, false, 1920L * index)
+        }
+        assertTrue(wake.noSpeech)
+        assertFalse(manual.noSpeech)
+    }
+
     @Test fun microphoneStatsAndFalseWakeIgnorePrerollAndEof() {
         val input = MicInput(500, true, 0.08, 1920)
         val first = input.prepare(sound, false, now)

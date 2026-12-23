@@ -22,9 +22,9 @@ FEATURES = [
     ("error_report", "CrashReports", "crashIsRedactedAndClearsOnlyAfterSuccessfulSend"),
     ("muse_turn terminal_chat terminal_chat_ui", "MuseTurn ReplayScope sendChat sendImage sendVoice streamTts", "verify_reply verify_turns"),
     ("voice_call voice_gate", "RealtimeVoiceCall ReplyGate VoiceCallEvent VoiceTurns VoicePlayback withCallSession", "verify_voice handlesEverySplitIncludingMultibyteAndCrLf aliasesSettleInOrderWithoutRemovingNewerWork onlyCurrentProviderWordsAndAudioSurviveReplacement"),
-    ("voice_audio", "VoicePcmSource VoicePcmSink AndroidPcm24kTrack", "impulseMatchesVoiceAudioAcrossOddBoundaries"),
+    ("voice_audio", "VoicePcmSource VoicePcmSink AndroidPcm24kTrack WavAudio MicInput", "verify_wav microphoneStatsAndFalseWakeIgnorePrerollAndEof impulseMatchesVoiceAudioAcrossOddBoundaries"),
     ("rtc video_call voice_video", "RealtimeVideoCall RtcMediaSession RtcJoin AndroidH264SurfaceDecoder", "rtcJoinAndStunAndH264DepacketizerWork exerciseVideo"),
-    ("wakeword wakeword_input wakeword_check", "WakeWordDetector PreRollFrameBuffer", "preRollFrameBufferDiscardsWakeWordAndChimeBleedAndBoundsOverflow"),
+    ("wakeword wakeword_input wakeword_check", "WakeWordDetector WakeWordInput PreRollFrameBuffer listenForCalls", "finiteAudioPausesAtCapacityAndRetainsTheLastSecondBeforeDetection liveOverflowIsExplicitAndCannotTriggerAnotherCall preRollFrameBufferDiscardsWakeWordAndChimeBleedAndBoundsOverflow"),
     ("", "AvatarSync soundPlayCommand", "avatarSyncDetectsRevisionUrlMissingAndLegacyManifestChanges onlyVmPathsAndNoQueryInjection"),
 ]
 
