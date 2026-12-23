@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import fnmatch
 import json
 import os
@@ -231,7 +232,10 @@ def set_baseline(sdk_dir: Path, cfg: dict[str, Any], rev: str) -> None:
 def audit_tree(sdk_dir: Path, cfg: dict[str, Any], rev: str) -> int:
     tree_raw = run_git(sdk_dir, "ls-tree", "-r", "-z", "--name-only", rev)
     tree_files = [p for p in tree_raw.split("\0") if p]
-    unknowns = [p for p in tree_files if classify_path(p, cfg["scopeRules"])["category"] == "unknown"]
+    categories = {p: classify_path(p, cfg["scopeRules"])["category"] for p in tree_files}
+    counts = Counter(categories.values())
+    print(" ".join(f"{name}={counts[name]}" for name in ("in_scope", "review_test", "excluded", "unknown")))
+    unknowns = [p for p, category in categories.items() if category == "unknown"]
     if unknowns:
         print(f"UNKNOWN paths in {rev} ({len(unknowns)}):")
         for u in unknowns:

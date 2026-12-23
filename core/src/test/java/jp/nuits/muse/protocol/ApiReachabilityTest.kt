@@ -2,6 +2,7 @@ package jp.nuits.muse.protocol
 
 import org.junit.Assert.*
 import org.junit.Test
+import java.nio.file.Files
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -27,6 +28,24 @@ class ApiReachabilityTest {
                 assertEquals(listOf("CONNECT api.muse.ai:443 HTTP/1.1", "Host: api.muse.ai:443"),
                     headers.get(2, TimeUnit.SECONDS))
             }
+        }
+    }
+
+    @Test fun pairingRequiresExplicitReplacementAndKeepsCredentialsUntilCommit() {
+        val dir = Files.createTempDirectory("pair-guard").toFile()
+        try {
+            val store = GadgetStateStore(dir)
+            val (identity, token) = store.preparePairing(force = false)
+            assertNull(token)
+            val saved = SavedPairing("synthetic", "refresh", "device", "", "", "", "", 0, "none", identity.setupNodeId)
+            store.saveNewPairing(saved)
+            assertThrows(AlreadyPairedException::class.java) { store.preparePairing(force = false) }
+            assertEquals(identity.setupNodeId, store.preparePairing(force = true).first.setupNodeId)
+            assertEquals(saved, store.loadPairing())
+            store.unpair()
+            assertEquals(identity, store.preparePairing(force = false).first)
+        } finally {
+            dir.deleteRecursively()
         }
     }
 

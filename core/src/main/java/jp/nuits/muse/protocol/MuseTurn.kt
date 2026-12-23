@@ -40,7 +40,26 @@ private fun JSONObject.finalText(id: String): String? {
     }?.joinToString("\n").orEmpty()
 }
 
-private val controls = Regex("""[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]""")
+internal val controls = Regex("""[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]""")
+
+internal fun ChatReply.applyText(
+    id: String, name: String, p: JSONObject, ready: Boolean, hidden: Boolean, bound: Boolean,
+): ChatReply {
+    val row = name == "message.assistant"
+    val delta = if (name == "delta.text_append" && !hidden) {
+        p.string("text").orEmpty().replace(controls, "")
+    } else ""
+    val streamed = this.streamed + delta
+    val text = when {
+        hidden -> ""
+        name == "delta.text_append" -> this.text + delta
+        row || ready -> p.finalText(id)?.takeIf { ready || it.isNotEmpty() } ?: this.text
+        else -> this.text
+    }.replace(controls, "")
+    if (text.toByteArray().size > 64 * 1024 || streamed.toByteArray().size > 64 * 1024)
+        throw ReplyLimit("Reply exceeds 64 KiB")
+    return copy(text = text, done = ready || done, bound = bound, streamed = streamed)
+}
 
 internal fun caption(text: String): String {
     val marker = "[[hatch_widget:"
@@ -283,19 +302,7 @@ class MuseTurn(
         else p.opt("display_text_ready") != false
         if (previous.done && !ready) return null
         if (commentary) hidden.add(id) else if (row && ready) hidden.remove(id)
-        val delta = if (name == "delta.text_append" && id !in hidden) {
-            p.string("text").orEmpty().replace(controls, "")
-        } else ""
-        val streamed = previous.streamed + delta
-        val text = when {
-            id in hidden -> ""
-            name == "delta.text_append" -> previous.text + delta
-            row || ready -> p.finalText(id)?.takeIf { ready || it.isNotEmpty() } ?: previous.text
-            else -> previous.text
-        }.replace(controls, "")
-        if (text.toByteArray().size > 64 * 1024 || streamed.toByteArray().size > 64 * 1024)
-            throw ReplyLimit("Reply exceeds 64 KiB")
-        byId[id] = previous.copy(text = text, done = ready, bound = bound, streamed = streamed)
+        byId[id] = previous.applyText(id, name, p, ready, id in hidden, bound)
         if (ready) followUpParents.remove(id)?.let { followUps.remove(it) }
         lastChange = System.nanoTime()
         return byId[id]

@@ -213,7 +213,28 @@
         "esp32/tests/*avatar_request*",
         "esp32/tests/*link_identity*",
         "esp32/components/muse/muse_voice_call_core.*",
-        "esp32/tests/*muse_voice_call*"
+        "esp32/tests/*muse_voice_call*",
+        "esp32/main/guide.md",
+        "esp32/main/avatar_cache.*",
+        "esp32/main/avatar_files.*",
+        "esp32/main/avatar_webp.*",
+        "esp32/main/link_events.*",
+        "esp32/main/link_pairing.*",
+        "esp32/main/pairing_transcript.*",
+        "esp32/main/pairing_signer_policy.*",
+        "esp32/main/noise_tunnel.*",
+        "esp32/main/noise_upgrade.h",
+        "esp32/main/voice_muse_chat.*",
+        "esp32/main/voice_player.*",
+        "esp32/components/muse/muse_link.*",
+        "esp32/components/muse/muse_voice_call.*",
+        "esp32/components/muse/muse_latest_reply.*",
+        "esp32/components/muse/muse_tts.h",
+        "esp32/components/muse/muse_server_hosts.h",
+        "esp32/components/muse/muse_error_report.*",
+        "esp32/tests/*pairing*",
+        "esp32/tests/*noise*",
+        "esp32/tests/*latest_reply*"
       ],
       "category": "review_test",
       "kotlinTargets": [
@@ -245,7 +266,8 @@
         "linux/tests/test_doctor*.py",
         "linux/examples/*",
         "linux/examples/**/*",
-        "linux/tests/test_pebble_ring_bridge.py"
+        "linux/tests/test_pebble_ring_bridge.py",
+        "linux/src/musegadget/data/guide.md"
       ],
       "category": "review_test",
       "kotlinTargets": [

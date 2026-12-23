@@ -315,6 +315,7 @@ class RealtimeVoiceCall(
     @Volatile private var ended = false
 
     val callId get() = admission.id
+    val admissionSent get() = admission.sent
     val threadId get() = admission.threadId
     val sessionId get() = admission.sessionId
     val endCallAcknowledged get() = admission.acknowledged

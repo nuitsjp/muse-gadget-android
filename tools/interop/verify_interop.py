@@ -642,6 +642,7 @@ def verify_wav(kt):
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--commit", default=None, help="Override upstream SDK commit to verify against")
+    ap.add_argument("--contracts-only", action="store_true", help="Check reviewed interfaces and test mappings without a JVM")
     ap.add_argument("--linux-reference", type=Path, help="Output of linux_reference.py for this commit")
     args = ap.parse_args()
 
@@ -649,6 +650,8 @@ def main() -> None:
     print(f"Verifying Kotlin implementation against Python SDK ({target_commit[:12]}) at {sdk_dir}")
     from contracts import verify_contracts
     verify_contracts(sdk_dir)
+    if args.contracts_only:
+        return
     sys.path.insert(0, str(sdk_dir / "linux" / "src"))
     kt = KotlinHelper()
     try:
@@ -671,7 +674,10 @@ def main() -> None:
         verify_voice(kt)
     finally:
         kt.close()
-    print("ALL CROSS-LANGUAGE INTEROP CHECKS PASSED")
+    if args.linux_reference or sys.platform == "linux":
+        print("ALL CROSS-LANGUAGE INTEROP CHECKS PASSED")
+    else:
+        print("PARTIAL: host checks passed, Linux reference checks were skipped")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ class RealtimeVideoCall(
     private val session: LinkSession,
     private val deviceId: String,
     private val videoSink: VideoH264Sink,
-    private val threadId: String? = null,
+    val threadId: String? = null,
     private val halfDuplex: Boolean = true,
     micThreshold: Int = 0,
     idleTimeoutSec: Double = 45.0,
@@ -38,6 +38,7 @@ class RealtimeVideoCall(
     private val readyMs = timeoutMs(readyTimeoutSec)
     private val mediaMs = timeoutMs(mediaTimeoutSec)
     val callId get() = admission.id
+    val admissionSent get() = admission.sent
     val endCallAcknowledged get() = admission.acknowledged
     val cleanupError get() = admission.cleanupError
     val cleanupCancelled get() = admission.cleanupCancelled

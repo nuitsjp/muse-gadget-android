@@ -105,6 +105,8 @@ data class SavedPairing(
 
 data class HeldPairing(val nodeId: String, val heldAt: Long)
 
+class AlreadyPairedException : IllegalStateException("Device is already paired")
+
 class GadgetStateStore(internal val dir: File) {
     internal val lock = Any()
     val crashReports = CrashReports(this)
@@ -144,6 +146,12 @@ class GadgetStateStore(internal val dir: File) {
     fun heldPairing(): HeldPairing? = synchronized(lock) {
         val note = readJson(heldFile) ?: return null
         HeldPairing(note.optString("node_id"), note.optLong("held_at"))
+    }
+
+    internal fun preparePairing(force: Boolean): Pair<GadgetIdentity, String?> = synchronized(lock) {
+        if (!force && (readJson(pairingFile)?.length() ?: 0) > 0) throw AlreadyPairedException()
+        val token = loadSdkToken()
+        loadOrCreateIdentity() to token
     }
 
     fun loadOrCreateIdentity(): GadgetIdentity = synchronized(lock) {

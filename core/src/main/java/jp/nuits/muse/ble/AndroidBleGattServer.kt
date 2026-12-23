@@ -199,25 +199,25 @@ class AndroidBlePairingServer(
         }
     }
 
-    fun start(timeoutSeconds: Int = 600): GadgetIdentity {
+    /** Replacing a pairing requires explicit consent. The previous pairing stays active until commit. */
+    fun start(timeoutSeconds: Int = 600, force: Boolean = false): GadgetIdentity {
+        require(timeoutSeconds > 0)
         check(!stopped.get() && controller == null) { "Create a new server for each pairing attempt" }
         return try {
-            startServer(timeoutSeconds)
+            startServer(timeoutSeconds, force)
         } catch (e: Exception) {
             stop()
             throw e
         }
     }
 
-    private fun startServer(timeoutSeconds: Int): GadgetIdentity {
+    private fun startServer(timeoutSeconds: Int, force: Boolean): GadgetIdentity {
+        val (identity, sdkToken) = store.preparePairing(force)
         val bt = adapter ?: throw IllegalStateException("Bluetoothアダプターが見つかりません")
         check(bt.isEnabled) { "Bluetooth must be enabled before pairing" }
         val adv = bt.bluetoothLeAdvertiser
             ?: throw IllegalStateException("この端末ではBLE Peripheralアドバタイズが利用できません")
         advertiser = adv
-
-        val sdkToken = store.loadSdkToken()
-        val identity = store.loadOrCreateIdentity()
 
         savedAdapterName = PairingName.change(bt.name, identity.bleName, bt::setName)
 

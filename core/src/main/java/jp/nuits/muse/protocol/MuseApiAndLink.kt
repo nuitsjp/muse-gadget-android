@@ -66,7 +66,7 @@ data class TokenRefreshAnswer(
 )
 
 object MuseApi {
-    const val APP_VERSION = "0.1.0"
+    const val APP_VERSION = "0.2.0"
     const val FETCH_PATH = "/fetch_vms"
     const val REFRESH_PATH = "/device_token/refresh"
     const val WAKE_PATH = "/vm/wake"
@@ -730,7 +730,7 @@ class DuplexNoiseStream internal constructor(
 
 class LinkSession(
     private val noiseHost: String,
-    private val vmId: String,
+    val vmId: String,
     private val vmAuthToken: String,
     val device: DeviceDescription,
     private val registerDevice: Boolean = true,

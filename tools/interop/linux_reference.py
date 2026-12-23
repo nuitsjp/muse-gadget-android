@@ -7,6 +7,52 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 
+def live_chat():
+    from musegadget.terminal_chat import LiveReplies, LiveUsers
+
+    def event(name, mid, seq, **fields):
+        return {"type": "event", "event": name, "seq": seq, "payload": {"message_id": mid, **fields}}
+
+    steps = [
+        event("message.user", "other", 1001, session_id="elsewhere", display_text="other"),
+        event("message.user", "web", 101, content="Hello\x1b"),
+        event("message.user", "web", 102, content="repeat"),
+        {"type": "begin"},
+        event("message.user", "local", 103, text="same"),
+        event("message.user", "phone", 104, display_text="same"),
+        event("message.user", "alias", 105, text="same"),
+        event("message.user", "missing", 106, display_text_ready=False, content="draft"),
+        {"type": "finish", "ack": "local", "alias": "alias"},
+        event("message.user", "missing", 107, content="final"),
+        event("message.user", "late", 100, text="out of order"),
+        event("delta.message_start", "r", 45, parent_message_id="phone"),
+        event("delta.text_append", "r", 46, text="partial"),
+        event("delta.text_append", "r", 46, text="repeat"),
+        event("message.assistant", "s", 5, content="row"),
+        event("delta.message_done", "r", 47, content="answer"),
+        event("message.assistant", "assistant-msg-r", 6, display_text="corrected"),
+        event("message.assistant", "r", 7, display_text=""),
+        event("delta.message_done", "r", 48, content="stale"),
+        event("message.assistant", "s", 8, display_text_ready=False, content="draft"),
+        {"type": "begin"}, event("message.user", "tablet", 109, content="other"), {"type": "finish"},
+    ]
+    users, replies = LiveUsers("chat"), LiveReplies("chat")
+    states = []
+    for step in steps:
+        shown = []
+        if step["type"] == "begin":
+            users.sending = True
+        elif step["type"] == "finish":
+            receipt = {"message_id": step["ack"], "reply_to_message_id": step["alias"]} if "ack" in step else None
+            shown = users.finish_send(receipt)
+        else:
+            shown = users.feed(step)
+            replies.feed(step)
+        states.append({"users": shown, "replies": [[r.message_id, r.text, r.streamed, r.done]
+                                                     for r in replies.messages.values()]})
+    return {"steps": steps, "states": states}
+
+
 async def reference(commit):
     from musegadget import config, link_client, muse_api, service
 
@@ -56,7 +102,7 @@ async def reference(commit):
             sut._start_wake({"vm_id": vm}, {"owner": owner, "access_token": "synthetic"}, "https://unused.invalid")
             if sut._wake_task is not None:
                 await sut._wake_task
-    return {"commit": commit, "video": video_cases, "input": {"apps": apps, "attempts": attempts, "policy": policy},
+    return {"commit": commit, "video": video_cases, "live": live_chat(), "input": {"apps": apps, "attempts": attempts, "policy": policy},
             "expected": {"apps": normalized, "sent": sent, "delays": delays}}
 
 
@@ -67,8 +113,13 @@ def verify_linux(kt, commit, path):
     elif sys.platform == "linux":
         ref = asyncio.run(reference(commit))
     else:
-        print("SKIP: Linux service comparison needs Linux or --linux-reference")
+        print("SKIP: service, live chat and official video comparisons need Linux or --linux-reference")
         return
+    live = ref["live"]
+    actual = kt.call("live", {"steps": live["steps"]})["states"]
+    for i, (got, want) in enumerate(zip(actual, live["states"], strict=True)):
+        assert got == want, (i, got, want)
+    print(f"PASS: Linux LiveUsers and LiveReplies ({len(actual)} subscription steps)")
     assert len(ref["video"]) == 13
     print("PASS: Linux VideoCall over loopback with system libopus (13 cases)")
     result = kt.call("linux_service", ref["input"])

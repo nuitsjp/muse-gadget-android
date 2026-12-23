@@ -120,6 +120,24 @@ private class Interop {
                 }
                 result("states" to snapshots)
             }
+            "live" -> {
+                val users = LiveUsers("chat")
+                val view = LiveReplies("chat")
+                val steps = p.getJSONArray("steps")
+                val snapshots = mutableListOf<JSONObject>()
+                for (i in 0 until steps.length()) {
+                    val step = steps.getJSONObject(i)
+                    val posted = when (step.getString("type")) {
+                        "begin" -> { users.beginSend(); emptyList() }
+                        "finish" -> users.finishSend(step.string("ack")?.let { ChatReceipt(it, "chat", step.string("alias")) })
+                        else -> { view.feed(step); users.feed(step) }
+                    }
+                    snapshots += result("users" to posted, "replies" to view.replies.map {
+                        listOf(it.messageId, it.text, it.streamed, it.done)
+                    })
+                }
+                result("states" to snapshots)
+            }
             "reply" -> {
                 val turn = MuseTurn(ChatReceipt("note", null))
                 val events = p.getJSONArray("events")

@@ -20,6 +20,17 @@ internal fun timeoutMs(seconds: Double): Long {
 
 internal fun monotonicMs() = System.nanoTime() / 1_000_000
 
+/** The response must acknowledge both the request and its result, including when retrying a saved end. */
+fun isEndCallAcknowledged(status: Int, body: ByteArray): Boolean {
+    if (status !in 200..299) return false
+    val ack = try {
+        strictObject(body.decodeToString(throwOnInvalidSequence = true))
+    } catch (_: Exception) {
+        return false
+    }
+    return ack.opt("ok") == true && ack.optJSONObject("result")?.opt("ok") == true
+}
+
 /** One admission, one end request. Its id never comes from a peer. */
 internal class CallAdmission(
     private val session: LinkSession,
@@ -123,12 +134,7 @@ internal class CallAdmission(
                 "POST", "/voice/end-call", body, listOf(NoiseHeader("Content-Type", "application/json")),
                 timeoutMs = timeout,
             )
-            val ack = if (status in 200..299) {
-                runCatching { strictObject(bytes.decodeToString(throwOnInvalidSequence = true)) }.getOrNull()
-            } else null
-            if (ack?.opt("ok") != true || ack.optJSONObject("result")?.opt("ok") != true) {
-                throw IOException("End-call was not acknowledged")
-            }
+            if (!isEndCallAcknowledged(status, bytes)) throw IOException("End-call was not acknowledged")
             acknowledged = true
         } catch (error: Throwable) {
             if (session.isOwned()) {
