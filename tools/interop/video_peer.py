@@ -1,7 +1,9 @@
 """Loopback media endpoint for the synthetic Link client. No camera or microphone."""
 import base64
+import errno
 import hashlib
 import hmac
+import random
 import select
 import socket
 import struct
@@ -31,15 +33,31 @@ class VideoPeer:
             return {"host": "127.0.0.1", "port": "8080", "vip_type": "HATCH"}
         if self.case == "endpoint_timeout":
             return None
-        port = 0
-        if self.case in ("user_hangup", "cancel", "ice_cancel", "ice_timeout", "race"):
+        if self.case == "race":
+            # Windows can reserve different port ranges for UDP and TCP. Keep both
+            # sockets bound to the same loopback port throughout the ICE race.
+            for attempt in range(16):
+                self.tcp = socket.socket()
+                self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                port = random.randrange(49152, 65536)
+                try:
+                    self.tcp.bind(("127.0.0.1", port))
+                    self.udp.bind(("127.0.0.1", port))
+                    break
+                except OSError as exc:
+                    self.tcp.close()
+                    self.udp.close()
+                    if attempt == 15 or exc.errno not in (errno.EACCES, errno.EADDRINUSE):
+                        raise
+            self.tcp.listen()
+        elif self.case in ("user_hangup", "cancel", "ice_cancel", "ice_timeout"):
             self.tcp = socket.socket()
             self.tcp.bind(("127.0.0.1", 0))
             self.tcp.listen()
             port = self.tcp.getsockname()[1]
-        if not port or self.case == "race":
+        else:
             self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            self.udp.bind(("127.0.0.1", port))
+            self.udp.bind(("127.0.0.1", 0))
             port = self.udp.getsockname()[1]
         return {"host": "127.0.0.1", "port": port, "vip_type": "HATCH", "enable_media_to_cosmos": True}
 
