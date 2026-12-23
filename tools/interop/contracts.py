@@ -15,7 +15,8 @@ FEATURES = [
     ("ble_framing ble_server ble_setup pair pairing",
      "ble_framing ble_setup pair pairing",
      "BleFraming PairingSession BleSetupController AndroidBlePairingServer ProvisioningMode AlreadyPairedException",
-     "verify_pairing_v5 verify_ble_framing tokenOnlyAndCheckedPairingStayDistinctOnDisk pairingRequiresExplicitReplacementAndKeepsCredentialsUntilCommit"),
+     "verify_pairing_v5 verify_ble_framing tokenOnlyAndCheckedPairingStayDistinctOnDisk pairingRequiresExplicitReplacementAndKeepsCredentialsUntilCommit "
+     "unreadableRegistrationAllowsSetupWithoutDeletingIt"),
     ("identity config",
      "identity config",
      "GadgetIdentity GadgetStateStore",
@@ -23,7 +24,9 @@ FEATURES = [
     ("muse_api server_hosts tls network",
      "muse_api server_hosts tls network network_output network_proxy redirect_origin",
      "MuseApi ServerHosts WakeGate ApiReachability validateAppId",
-     "verify_vm_select verify_linux wakeHasGlobalFloorAndSeparateVmHolds onlySuccessfulHttpTunnelsCountAndNoHeadersCarryDeviceTokens"),
+     "verify_vm_select verify_linux wakeHasGlobalFloorAndSeparateVmHolds onlySuccessfulHttpTunnelsCountAndNoHeadersCarryDeviceTokens "
+     "directTriesLaterAddressesAndReportsClosedPortsAndDnsSeparately dnsCannotBlockTheCallerIndefinitely "
+     "diagnosisSeparatesNetworkVmAndAuthFailuresWithoutEchoingDetails"),
     ("noise",
      "",
      "NoiseTransport NoiseEnvelope NoiseFraming NoiseXX",

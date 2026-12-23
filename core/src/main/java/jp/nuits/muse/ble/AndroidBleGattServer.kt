@@ -16,6 +16,7 @@ import android.bluetooth.le.AdvertiseData
 import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -90,7 +91,21 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
         }
     }
 
-    private fun checkTcpReachable(): Boolean = ApiReachability.isOnline()
+    @Volatile private var failure: String? = null
+
+    override fun failureDetail(): String? = failure
+
+    private fun checkTcpReachable(): Boolean {
+        val result = ApiReachability.probe()
+        val online = result == ApiReachability.Result.ONLINE
+        failure = when {
+            online -> null
+            runCatching { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null }
+                .getOrDefault(false) -> "ネットワーク未接続です。Wi-Fi の接続を確認してください"
+            else -> result.detail
+        }
+        return online
+    }
 }
 
 @SuppressLint("MissingPermission")
@@ -415,8 +430,11 @@ class AndroidBlePairingServer(
         val apiUrl = creds.apiUrl.takeIf { it.startsWith("https://") } ?: ""
         val apiUrlV2 = creds.apiUrlV2.takeIf { it.startsWith("https://") } ?: ""
         if (!creds.tokenOnly) {
-            val (vms, _) = MuseApi.fetchVmsWithStatus(creds.accessToken, ServerHosts.apiRoot(apiUrlV2))
-            if (vms.isEmpty()) throw ProvisionFailedException("auth_failed")
+            var failure: Exception? = null
+            val (vms, status) = MuseApi.fetchVmsWithStatus(creds.accessToken, ServerHosts.apiRoot(apiUrlV2)) {
+                failure = it
+            }
+            if (vms.isEmpty()) throw ProvisionFailedException("auth_failed", vmFailureDetail(status, failure))
         }
         val record = SavedPairing(
             accessToken = creds.accessToken,
@@ -441,7 +459,7 @@ class AndroidBlePairingServer(
             committedOwnerKey = record.pairingId
             true
         }
-        if (!ok) throw ProvisionFailedException("error_storage")
+        if (!ok) throw ProvisionFailedException("error_storage", "登録情報を保存できませんでした")
         onProvisionCommitted()
     }
 
@@ -487,4 +505,16 @@ internal fun dispatchDelayedBleCompletion(
     } else {
         stopServer("")
     }
+}
+
+internal fun vmFailureDetail(status: Int?, failure: Exception?): String = when {
+    failure is javax.net.ssl.SSLException -> "VM 取得時に TLS 接続に失敗しました"
+    failure is java.net.UnknownHostException -> "VM 取得先の名前解決に失敗しました"
+    failure is java.io.InterruptedIOException -> "VM 取得がタイムアウトしました"
+    failure is java.net.ConnectException -> "VM 取得先への TCP 接続に失敗しました"
+    status == 401 || status == 403 -> "認証またはアクセスが拒否されました（HTTP $status）"
+    status == 429 -> "要求が多すぎます。時間を置いて再試行してください（HTTP 429）"
+    status == null -> "VM 一覧を受信できないか、応答を読み取れませんでした"
+    status in 200..299 -> "利用できる VM が見つかりませんでした"
+    else -> "VM 一覧を取得できませんでした（HTTP $status）"
 }

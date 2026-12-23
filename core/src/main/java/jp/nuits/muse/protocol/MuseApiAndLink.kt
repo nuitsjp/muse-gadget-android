@@ -117,7 +117,7 @@ object MuseApi {
             .addNetworkInterceptor(SAFE_RETRY_AFTER_INTERCEPTOR)
             .followRedirects(false)
             .followSslRedirects(false)
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
@@ -241,7 +241,14 @@ object MuseApi {
         }
     }
 
-    fun fetchVmsWithStatus(accessToken: String, apiRoot: String = ServerHosts.DEFAULT_API_BASE): Pair<List<MuseVmEntry>, Int?> {
+    fun fetchVmsWithStatus(accessToken: String, apiRoot: String = ServerHosts.DEFAULT_API_BASE): Pair<List<MuseVmEntry>, Int?> =
+        fetchVmsWithStatus(accessToken, apiRoot) {}
+
+    internal fun fetchVmsWithStatus(
+        accessToken: String,
+        apiRoot: String,
+        onFailure: (Exception) -> Unit,
+    ): Pair<List<MuseVmEntry>, Int?> {
         val req = Request.Builder()
             .url(apiRoot.trimEnd('/') + FETCH_PATH)
             .get()
@@ -251,9 +258,11 @@ object MuseApi {
             .build()
         val resp = try {
             executeWithinOrigin(req, deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(15))
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            onFailure(e)
             return emptyList<MuseVmEntry>() to null
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            onFailure(e)
             return emptyList<MuseVmEntry>() to null
         }
         resp.use { r ->
@@ -262,12 +271,14 @@ object MuseApi {
             }
             val text = try {
                 r.body?.bytes()?.decodeToString(throwOnInvalidSequence = true) ?: ""
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                onFailure(e)
                 return emptyList<MuseVmEntry>() to null
             }
             val data = try {
                 JSONObject(text)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                onFailure(e)
                 return emptyList<MuseVmEntry>() to null
             }
             if (data.optString("error_title", "").isNotEmpty() || data.optString("backend_error_code", "").isNotEmpty()) {
@@ -835,7 +846,10 @@ class LinkSession(
         try {
             if (!isOwned()) return LinkOutcome.CLOSED
             val wsClient = httpClient.newBuilder()
-                .retryOnConnectionFailure(false)
+                // Let OkHttp try the next DNS route before the WebSocket upgrade.
+                // LINK registration still starts only after onOpen.
+                .retryOnConnectionFailure(true)
+                .connectTimeout(5, TimeUnit.SECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .apply {

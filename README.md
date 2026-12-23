@@ -41,8 +41,9 @@ dependencies {
 ## ペアリングと保存
 
 - アプリ専用のバックアップ対象外ディレクトリを `GadgetStateStore` に渡します。例は `GadgetStateStore(File(context.noBackupFilesDir, "muse"))` です。保存内容は平文なので、利用者間で共有したりログに出力したりしないでください。保存先ごとに同じインスタンスを使います。
-- `AndroidBlePairingServer` には Bluetooth が有効で BLE Peripheral として機能する端末が必要です。Android 12 以降では `BLUETOOTH_CONNECT` と `BLUETOOTH_ADVERTISE` をアプリから実行時に要求します。ペアリングごとにインスタンスを作成して `start()` を呼びます。ペアリング済みなら `AlreadyPairedException` になります。利用者が再設定を選択したときだけ `start(force = true)` を使用します。受付中は Bluetooth 名を一時変更します。元の名前が空の場合や変更できない場合は端末名を含めずに広告するため、アプリでの検出可否は端末とスキャン条件に依存します。終了時は `stop()` を呼びます。Bluetooth がオフなら、同じプロセスが次の有効化を受け取った時に名前を戻します。復元前のプロセス終了や権限の取り消しがあると復元できません。
+- `AndroidBlePairingServer` には Bluetooth が有効で BLE Peripheral として機能する端末が必要です。Android 12 以降では `BLUETOOTH_CONNECT` と `BLUETOOTH_ADVERTISE` をアプリから実行時に要求します。ペアリングごとにインスタンスを作成して `start()` を呼びます。読み込める登録があれば `AlreadyPairedException` になります。`store.hasUnreadablePairing()` が真なら以前の登録を読み込めないことを画面に示し、利用者の操作で `start()` を呼びます。開始時点で以前の登録は消えず、新しい登録が保存された時点で置き換わります。利用者が再設定を選択したときだけ `start(force = true)` を使用します。受付中は Bluetooth 名を一時変更します。元の名前が空の場合や変更できない場合は端末名を含めずに広告するため、アプリでの検出可否は端末とスキャン条件に依存します。終了時は `stop()` を呼びます。Bluetooth がオフなら、同じプロセスが次の有効化を受け取った時に名前を戻します。復元前のプロセス終了や権限の取り消しがあると復元できません。
 - SDK トークンを使う場合は `store.saveSdkToken(...)` をペアリング開始前に実行します。トークンは `confirm_app` の確認後の暗号化ステータスに含めます。
+- 直接接続の到達判定は DNS が返した IPv4・IPv6 アドレスを順に試し、成功した時点で終了します。既定の 5 秒を名前解決と候補への接続で分けます。HTTP プロキシ利用時は CONNECT の結果に従います。端末側では `onStatusUpdate` で接続、名前解決、VM 取得、認証拒否などの失敗箇所を確認できます。
 - 既定の `ProvisioningMode.CURRENT_CONNECTION` は現在のネットワークで API 到達と VM 一覧を確認します。`ssid` と `password` は文字列が必須で、値は接続に使用しません。トークンだけを保存する場合は `TOKENS_ONLY` を指定し、両方とも空文字か省略とします。新しいネットワークに接続する場合は `CONFIGURE_WIFI` と `WifiSetup` を渡し、指定の認証方式を守って接続できた場合だけ `true` を返します。アプリ側で必要な権限と利用者の同意を取得してください。
 - 単回使用トークンの更新には `store.refresh(pairing)`、VM 起動には `store.wake(pairing, vmId)` を使います。更新後はペアリング情報を読み直します。別プロセスや複製した保存先から同じトークンを同時に更新しないでください。
 

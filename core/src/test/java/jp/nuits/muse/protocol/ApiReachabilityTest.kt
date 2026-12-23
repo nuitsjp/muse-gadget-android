@@ -11,6 +11,61 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 class ApiReachabilityTest {
+    @Test fun directTriesLaterAddressesAndReportsClosedPortsAndDnsSeparately() {
+        val v4 = InetAddress.getByName("127.0.0.1")
+        val v6 = InetAddress.getByName("::1")
+        val other = InetAddress.getByName("127.0.0.2")
+        for ((live, closed) in listOf(v4 to v6, v6 to v4, v4 to other)) {
+            ServerSocket(0, 2, live).use { listener ->
+                fun check(vararg ips: InetAddress) =
+                    ApiReachability.direct(2000, listener.localPort) { ips.toList() }
+                assertEquals(ApiReachability.Result.TCP, check(closed))
+                assertEquals(ApiReachability.Result.ONLINE, check(closed, live))
+                assertEquals(ApiReachability.Result.ONLINE, check(live, closed))
+                assertEquals(ApiReachability.Result.DNS, check())
+                assertEquals(ApiReachability.Result.DNS, ApiReachability.direct(2000) {
+                    throw java.net.UnknownHostException()
+                })
+            }
+        }
+    }
+
+    @Test fun dnsCannotBlockTheCallerIndefinitely() {
+        val release = CompletableFuture<Unit>()
+        try {
+            assertEquals(ApiReachability.Result.DNS_TIMEOUT, ApiReachability.direct(100) {
+                release.get(3, TimeUnit.SECONDS)
+                emptyList()
+            })
+        } finally {
+            release.complete(Unit)
+        }
+    }
+
+    @Test fun unreadableRegistrationAllowsSetupWithoutDeletingIt() {
+        val dir = Files.createTempDirectory("old-pair").toFile()
+        try {
+            val store = GadgetStateStore(dir)
+            val record = SavedPairing("synthetic", "refresh", "device", "", "", "", "", 0, "none", "gadget-123abc")
+            val file = dir.resolve("pairing.json")
+            assertFalse(store.hasUnreadablePairing())
+            for (id in listOf(null, "", "  ")) {
+                val previous = record.toJson().apply {
+                    if (id == null) remove("pairing_id") else put("pairing_id", id)
+                }.toString()
+                file.writeText(previous)
+                assertTrue(store.hasUnreadablePairing())
+                store.preparePairing(force = false)
+                assertEquals(previous, file.readText())
+                store.saveNewPairing(record)
+                assertFalse(store.hasUnreadablePairing())
+                assertThrows(AlreadyPairedException::class.java) { store.preparePairing(force = false) }
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun onlySuccessfulHttpTunnelsCountAndNoHeadersCarryDeviceTokens() {
         for (status in listOf("200 OK", "204", "407 Proxy Authentication Required", "xyz")) {
             ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->

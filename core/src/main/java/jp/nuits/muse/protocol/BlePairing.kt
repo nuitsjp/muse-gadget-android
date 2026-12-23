@@ -607,7 +607,7 @@ data class BleProvisionCredentials(
     val tokenOnly: Boolean,
 )
 
-class ProvisionFailedException(val status: String) : Exception(status)
+class ProvisionFailedException(val status: String, val detail: String = status) : Exception(status)
 
 interface BleSetupTransport {
     fun mtu(): Int
@@ -624,6 +624,7 @@ fun interface WifiSetup {
 }
 
 interface BleSetupNetwork {
+    fun failureDetail(): String? = null
     fun isOnlineNow(): Boolean
     fun cachedOnline(): Boolean
     fun currentSsid(): String?
@@ -770,7 +771,9 @@ class BleSetupController(
     private fun handleWifiScan() {
         val arr = JSONArray()
         val current = network.currentSsid()
-        if (network.cachedOnline()) {
+        if (!network.cachedOnline()) {
+            network.failureDetail()?.let(onStatusLog)
+        } else {
             arr.put(
                 JSONObject().apply {
                     put("ssid", current?.takeIf { it.isNotBlank() } ?: "Use current connection")
@@ -847,6 +850,7 @@ class BleSetupController(
                     }
                     if (!joined || !runCatching { network.isOnlineNow() }.getOrDefault(false)) {
                         pairing.extendProvisioning(gen)
+                        if (joined) network.failureDetail()?.let(onStatusLog)
                         sendStatus("wifi_failed", gen)
                         return@Thread
                     }
@@ -857,7 +861,7 @@ class BleSetupController(
                 try {
                     provision(creds, commitFn)
                 } catch (err: ProvisionFailedException) {
-                    onStatusLog("プロビジョニング失敗: ${err.status}")
+                    onStatusLog("設定に失敗しました。${err.detail}")
                     sendStatus(err.status, gen)
                     transport.disconnect(500L)
                     return@Thread

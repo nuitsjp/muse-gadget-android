@@ -72,7 +72,7 @@ fun GadgetStateStore.checkCredentials(): List<DeviceCheck> {
 /** Tests the API route without sending credentials. Call only on an explicit diagnostic request. */
 suspend fun GadgetStateStore.diagnose(context: Context): List<DeviceCheck> = withContext(Dispatchers.IO) {
     val trust = runCatching { MuseTrustManager().acceptedIssuers.isNotEmpty() }.getOrDefault(false)
-    val online = runCatching { ApiReachability.isOnline() }.getOrDefault(false)
+    val route = ApiReachability.probe()
     val ble = if (Build.VERSION.SDK_INT >= 31 &&
         (context.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED ||
             context.checkSelfPermission(Manifest.permission.BLUETOOTH_ADVERTISE) != PackageManager.PERMISSION_GRANTED)) {
@@ -88,7 +88,7 @@ suspend fun GadgetStateStore.diagnose(context: Context): List<DeviceCheck> = wit
     checkCredentials() + listOf(ble,
         if (trust) DeviceCheck("Trust store", CheckStatus.OK, "System roots available")
         else DeviceCheck("Trust store", CheckStatus.FAIL, "No usable system roots"),
-        if (online) DeviceCheck("Network", CheckStatus.OK, "API route available")
-        else DeviceCheck("Network", CheckStatus.FAIL, "Could not reach API"),
+        if (route == ApiReachability.Result.ONLINE) DeviceCheck("Network", CheckStatus.OK, "API route available")
+        else DeviceCheck("Network", CheckStatus.FAIL, route.detail),
     )
 }

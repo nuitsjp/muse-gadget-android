@@ -149,7 +149,7 @@ class GadgetStateStore(internal val dir: File) {
     }
 
     internal fun preparePairing(force: Boolean): Pair<GadgetIdentity, String?> = synchronized(lock) {
-        if (!force && (readJson(pairingFile)?.length() ?: 0) > 0) throw AlreadyPairedException()
+        if (!force && loadPairing() != null) throw AlreadyPairedException()
         val token = loadSdkToken()
         loadOrCreateIdentity() to token
     }
@@ -186,6 +186,9 @@ class GadgetStateStore(internal val dir: File) {
     fun clearSdkToken() = synchronized(lock) {
         sdkTokenFile.delete()
     }
+
+    /** A failed or cancelled setup leaves this file untouched until a new pairing commits. */
+    fun hasUnreadablePairing(): Boolean = synchronized(lock) { pairingFile.isFile && loadPairing() == null }
 
     fun loadPairing(): SavedPairing? = synchronized(lock) {
         val obj = readJson(pairingFile) ?: return null

@@ -11,7 +11,13 @@ import java.nio.file.Files
 /** Runs only against the Python peer bound to loopback by verify_interop.py. */
 internal fun exerciseLink(port: Int): JSONObject = runBlocking {
     val dir = Files.createTempDirectory("muse-link-test").toFile()
-    val client = OkHttpClient()
+    // The Python peer only listens on IPv4. Exercise route recovery before the upgrade.
+    val client = OkHttpClient.Builder().proxy(java.net.Proxy.NO_PROXY).dns(object : okhttp3.Dns {
+        override fun lookup(hostname: String): List<java.net.InetAddress> {
+            check(hostname == "link.test")
+            return listOf(java.net.InetAddress.getByName("::1"), java.net.InetAddress.getByName("127.0.0.1"))
+        }
+    }).build()
     val store = GadgetStateStore(dir)
     store.saveNewPairing(SavedPairing("access", "refresh", "device", "", "", "", "", 0, "none", "gadget-123456"))
     store.crashReports.recordCrash()
@@ -51,7 +57,7 @@ internal fun exerciseLink(port: Int): JSONObject = runBlocking {
     )
     service.io = object : ServiceIO() {
         override val client = client
-        override val noiseUrl = "ws://127.0.0.1:$port/v1/noise"
+        override val noiseUrl = "ws://link.test:$port/v1/noise"
         override suspend fun refresh(store: GadgetStateStore, pairing: SavedPairing) =
             store.rotate(pairing) { TokenRefreshAnswer("rotated", "saved", 200) }
         override suspend fun lookup(pairing: SavedPairing): Pair<List<MuseVmEntry>, Int?> {
