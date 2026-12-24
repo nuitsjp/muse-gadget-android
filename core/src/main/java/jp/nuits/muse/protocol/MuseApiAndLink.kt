@@ -757,6 +757,8 @@ class LinkSession(
     private val commandSlots: CommandSlots = CommandSlots(),
     /** Receives a registered name (or "unknown") and received, started, ok, dropped or an error code. */
     private val onCommandEvent: (name: String, event: String) -> Unit = { _, _ -> },
+    /** Called as soon as Muse reports the device was unpaired, before session teardown. */
+    private val onUnpaired: () -> Unit = {},
 ) {
     companion object {
         private val nextSessionSeq = java.util.concurrent.atomic.AtomicLong(0L)
@@ -1117,6 +1119,7 @@ class LinkSession(
                     }
                 }
             } else if (event == "link.unpaired" || event == "node.unpaired" || method == "link.unpaired") {
+                runCatching { onUnpaired() }
                 throw UnpairedSignal()
             } else if (registered.isCompleted && method == "link.invoke") {
                 val id = msg.opt("id") as? String ?: ""

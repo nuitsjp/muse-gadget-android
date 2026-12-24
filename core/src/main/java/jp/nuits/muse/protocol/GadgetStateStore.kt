@@ -105,6 +105,10 @@ data class SavedPairing(
 
 data class HeldPairing(val nodeId: String, val heldAt: Long)
 
+enum class SavedPairingState { GONE, VALID, INVALID, UNCLEAR, REJECTED }
+
+data class SavedPairingStatus(val state: SavedPairingState, val pairing: SavedPairing?)
+
 class AlreadyPairedException : IllegalStateException("Device is already paired")
 
 class GadgetStateStore(internal val dir: File) {
@@ -138,6 +142,7 @@ class GadgetStateStore(internal val dir: File) {
 
     private val identityFile = File(dir, "identity.json")
     private val pairingFile = File(dir, "pairing.json")
+    private val rejectedFile = File(dir, "rejected.json")
     private val sdkTokenFile = File(dir, "sdk_token")
     private val rotationFile = File(dir, ".rotation.json")
     private val heldFile = File(dir, ".pairing.held")
@@ -148,16 +153,79 @@ class GadgetStateStore(internal val dir: File) {
         HeldPairing(note.optString("node_id"), note.optLong("held_at"))
     }
 
+    /** Pairing state as every reader sees it; reads any removal mark before pairing.json. */
+    fun pairingState(): SavedPairingStatus = synchronized(lock) {
+        val mark = readRejectMark()
+        if (!pairingFile.exists()) return SavedPairingStatus(SavedPairingState.GONE, null)
+        val raw = try {
+            pairingFile.readText(Charsets.UTF_8)
+        } catch (_: Exception) {
+            return SavedPairingStatus(SavedPairingState.UNCLEAR, null)
+        }
+        val obj = try {
+            strictObject(raw)
+        } catch (_: Exception) {
+            return SavedPairingStatus(SavedPairingState.INVALID, null)
+        }
+        val parsed = SavedPairing.fromJson(obj)
+        if (mark == null) return SavedPairingStatus(SavedPairingState.UNCLEAR, parsed)
+        if (mark.isNotEmpty() && mark == pairingFingerprint(obj)) {
+            return SavedPairingStatus(SavedPairingState.REJECTED, parsed)
+        }
+        return if (parsed != null) SavedPairingStatus(SavedPairingState.VALID, parsed)
+        else SavedPairingStatus(SavedPairingState.INVALID, null)
+    }
+
+    /** Marks a pairing removed or revoked by Muse so it is never reused across restarts. */
+    fun markRejected(pairing: SavedPairing) = synchronized(lock) {
+        writeAtomic(rejectedFile, JSONObject().put("pairing", pairingFingerprint(pairing)).toString())
+    }
+
+    /** Atomically marks and removes a pairing rejected by Muse, keeping rejected.json if deletion fails. */
+    fun reject(pairing: SavedPairing, hold: Boolean = false): Boolean = synchronized(lock) {
+        if (!pairingFile.exists()) return true
+        val currentObj = try {
+            strictObject(pairingFile.readText(Charsets.UTF_8))
+        } catch (_: Exception) {
+            return false
+        }
+        val current = SavedPairing.fromJson(currentObj) ?: return false
+        if (current != pairing) return false
+        runCatching { markRejected(pairing) }
+        if (hold) {
+            runCatching {
+                val note = JSONObject().put("node_id", pairing.nodeId)
+                    .put("held_at", System.currentTimeMillis() / 1000L)
+                writeAtomic(heldFile, note.toString())
+            }
+        }
+        crashReports.clear()
+        rotationFile.delete()
+        if (!hold) heldFile.delete()
+        if (pairingFile.delete()) {
+            rejectedFile.delete()
+        }
+        true
+    }
+
     internal fun preparePairing(force: Boolean): Triple<GadgetIdentity, String?, String?> = synchronized(lock) {
-        val current = loadPairing()
-        if (!force && current != null) throw AlreadyPairedException()
+        val st = pairingState()
+        if (!force && st.state != SavedPairingState.GONE && st.state != SavedPairingState.REJECTED &&
+            !(st.state == SavedPairingState.INVALID && st.pairing == null)
+        ) {
+            throw AlreadyPairedException()
+        }
         val token = loadSdkToken()
-        Triple(loadOrCreateIdentity(), token, current?.pairingId)
+        val expectedId = if (st.state == SavedPairingState.VALID) st.pairing?.pairingId else null
+        Triple(loadOrCreateIdentity(), token, expectedId)
     }
 
     /** A delayed VM response cannot replace a pairing made after this setup window opened. */
     internal fun commitPairing(expectedId: String?, record: SavedPairing): Boolean = synchronized(lock) {
-        if (loadPairing()?.pairingId != expectedId) return false
+        val st = pairingState()
+        if (st.state == SavedPairingState.UNCLEAR) return false
+        val currentId = if (st.state == SavedPairingState.VALID) st.pairing?.pairingId else null
+        if (currentId != expectedId) return false
         saveNewPairing(record)
         true
     }
@@ -196,11 +264,14 @@ class GadgetStateStore(internal val dir: File) {
     }
 
     /** A failed or cancelled setup leaves this file untouched until a new pairing commits. */
-    fun hasUnreadablePairing(): Boolean = synchronized(lock) { pairingFile.isFile && loadPairing() == null }
+    fun hasUnreadablePairing(): Boolean = synchronized(lock) {
+        val st = pairingState()
+        st.state == SavedPairingState.INVALID || st.state == SavedPairingState.UNCLEAR
+    }
 
     fun loadPairing(): SavedPairing? = synchronized(lock) {
-        val obj = readJson(pairingFile) ?: return null
-        SavedPairing.fromJson(obj)
+        val st = pairingState()
+        if (st.state == SavedPairingState.VALID) st.pairing else null
     }
 
     fun saveNewPairing(record: SavedPairing) = synchronized(lock) {
@@ -209,6 +280,7 @@ class GadgetStateStore(internal val dir: File) {
         crashReports.clear()
         rotationFile.delete()
         writeAtomic(pairingFile, record.toJson().toString(2))
+        rejectedFile.delete()
     }
 
     fun unpair() = synchronized(lock) {
@@ -216,6 +288,7 @@ class GadgetStateStore(internal val dir: File) {
         crashReports.clear()
         rotationFile.delete()
         pairingFile.delete()
+        rejectedFile.delete()
     }
 
     fun unpairIfOwner(ownerKey: String): Boolean = synchronized(lock) {
@@ -226,8 +299,8 @@ class GadgetStateStore(internal val dir: File) {
     }
 
     fun pairingMatchesOwner(ownerKey: String): Boolean = synchronized(lock) {
-        val current = loadPairing() ?: return false
-        current.pairingId == ownerKey
+        val st = pairingState()
+        st.state == SavedPairingState.VALID && st.pairing?.pairingId == ownerKey
     }
 
     // Serialize refreshes with RotationGate. Keep BLE pairing independent of network I/O.
@@ -277,17 +350,23 @@ class GadgetStateStore(internal val dir: File) {
                 answer.status
             }
             if (effectiveStatus == 401) {
-                unpair()
-                if (cutBefore) runCatching {
-                    val note = JSONObject().put("node_id", pairing.nodeId)
-                        .put("held_at", System.currentTimeMillis() / 1000L)
-                    writeAtomic(heldFile, note.toString())
-                }
+                reject(pairing, hold = cutBefore)
             } else if (!cutBefore && !MuseApi.mayHaveRotated(effectiveStatus)) {
                 rotationFile.delete()
             }
             return false to effectiveStatus
         }
+    }
+
+    private fun readRejectMark(): String? {
+        if (!rejectedFile.exists()) return ""
+        val obj = try {
+            strictObject(rejectedFile.readText(Charsets.UTF_8))
+        } catch (_: Exception) {
+            return null
+        }
+        val digest = obj.opt("pairing") as? String ?: return null
+        return if (HEX64_RE.matches(digest)) digest else null
     }
 
     internal fun readJson(file: File): JSONObject? {
@@ -317,6 +396,27 @@ class GadgetStateStore(internal val dir: File) {
     companion object {
         // mgst_ plus 43 canonical base64url characters, as issued by gadgets.muse.ai.
         val SDK_TOKEN_RE = Regex("^mgst_[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")
+        private val HEX64_RE = Regex("^[0-9a-f]{64}$")
+
+        fun pairingFingerprint(pairing: SavedPairing): String = pairingFingerprint(pairing.toJson())
+
+        internal fun pairingFingerprint(obj: JSONObject): String = sha256Hex(canonicalJson(obj))
+
+        private fun canonicalJson(value: Any?): String = when (value) {
+            null, JSONObject.NULL -> "null"
+            is JSONObject -> {
+                val keys = value.keys().asSequence().toList().sorted()
+                keys.joinToString(",", "{", "}") { k ->
+                    "${JSONObject.quote(k)}:${canonicalJson(value.opt(k))}"
+                }
+            }
+            is org.json.JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { i ->
+                canonicalJson(value.opt(i))
+            }
+            is String -> JSONObject.quote(value)
+            is Boolean, is Number -> value.toString()
+            else -> JSONObject.quote(value.toString())
+        }
 
         fun isValidSdkToken(token: String): Boolean = SDK_TOKEN_RE.matches(token.trim())
 

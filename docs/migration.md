@@ -40,7 +40,8 @@ suspend fun talk(store: GadgetStateStore, vmId: String, threadId: String?): Stri
 |---|---|
 | 画面と無音終了 | 音声の `screen` は既定で false。画面付き端末は true を明示する。アプリ独自の短いカウントダウンには `silenceTimer` を渡す。 |
 | 期限 | 無音45秒、全体300秒、準備35秒、終了10秒。映像通話はメディア未着10秒。引数名は順に `idleTimeoutSec`、`overallTimeoutSec`、`readyTimeoutSec`、`cleanupTimeoutSec`、`mediaTimeoutSec`。 |
-| PCM 入力 | 24 kHz モノラル PCM16LE。自作のマイクは `VoicePcmSource.realtime = true` を明示する。保留中のライブ音声を捨て、有限入力では待機する。入力をキューで渡す場合は残量ゼロも `backlogBytes()` で報告する。 `null` はキューなしを表す。 |
+| PCM 入力 | 24 kHz モノラル PCM16LE。自作のマイクは `VoicePcmSource.realtime = true` を明示する。保留中のライブ音声を捨て、有限入力では待機する。入力をキューで渡す場合は残量ゼロも `backlogBytes()` で報告する。 `null` はキューなしを表す。端末固有の入出力遅延がある場合は `VoicePcmSource.inputLatencyMs` / `VoicePcmSink.outputLatencyMs`（最大 2000 ms、既定 0）または `AndroidPcm24kTrack(queueFrames, outputLatencyMs)` / `AndroidMic24kCapture(inputLatencyMs)` で指定でき、半二重の抑止と通話終了時の再生待ちに反映される。 |
+| ペアリング状態 | `GadgetStateStore.pairingState()` で `GONE` / `VALID` / `INVALID` / `UNCLEAR` / `REJECTED` を区別できる。Muse 側で削除・失効されたペアリングは `reject()` により `rejected.json` へ記録され、再起動後も再接続しない。`LinkSession` の `onUnpaired` で解除通知直後に処理できる。 |
 | マイク | 既定は半二重。ヘッドホン等で全二重を使う場合は `halfDuplex = false`。 `micThreshold` は 0〜32767、0 で無効。音声の `collectMicStats = true` で `micStats` を参照できる。 |
 | イベント | `ResponseStarted`、`ResponseDone`、`AudioChunk` を扱う。 `PlaybackFlushed.responseIds` は破棄した応答を表す。 `AudioChunk.offset` はサンプル単位。コールバックで録音・再生を待たない。 |
 

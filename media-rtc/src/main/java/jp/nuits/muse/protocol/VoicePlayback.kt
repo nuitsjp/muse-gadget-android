@@ -15,6 +15,7 @@ internal class VoicePlayback(
     private val sink: VoicePcmSink,
     private val halfDuplex: Boolean,
     private val emit: (VoiceCallEvent) -> Unit,
+    private val inputLatency: () -> Long = { 0L },
     private val clock: () -> Long = ::monotonicMs,
 ) {
     private val gate = ReplyGate()
@@ -52,9 +53,12 @@ internal class VoicePlayback(
 
     fun active() { activity = clock() }
 
+    private fun outputLatencyMs(): Long = safeDeviceLatencyMs { sink.outputLatencyMs }
+    private fun inputLatencyMs(): Long = safeDeviceLatencyMs(inputLatency)
+
     val response get() = gate.openResponse
     val audible get() = audibleFrames > 0 || audibleQueued > 0 || clock() < playingUntil
-    val gated get() = held || halfDuplex && audible
+    val gated get() = held || halfDuplex && (audibleFrames > 0 || audibleQueued > 0 || clock() < playingUntil + inputLatencyMs())
     val speaking get() = audible || response != null
 
     fun interrupt() {
@@ -178,7 +182,8 @@ internal class VoicePlayback(
             audibleQueued = audible.toInt()
             lastSeen = now
         } else {
-            playingUntil = maxOf(playingUntil, maxOf(now, lastSeen + duration(audibleQueued)) + SETTLE_MS)
+            val finished = maxOf(now, lastSeen + duration(audibleQueued)) + outputLatencyMs()
+            playingUntil = maxOf(playingUntil, finished + SETTLE_MS)
             audibleQueued = 0
         }
     }
@@ -205,6 +210,12 @@ internal class VoicePlayback(
     fun flush() {
         val queued = queue.map { it.id }
         var failure = runCatching { observe(); activity = minOf(clock(), lastActivity()) }.exceptionOrNull()
+        val latency = outputLatencyMs()
+        val flushedPlayingUntil = when {
+            latency <= 0L -> 0L
+            audibleQueued > 0 -> lastMoved + latency + SETTLE_MS
+            else -> minOf(playingUntil, clock() + latency + SETTLE_MS)
+        }
         clearWaiting()
         queue.clear()
         queuedBytes = 0
@@ -212,7 +223,7 @@ internal class VoicePlayback(
         audibleQueued = 0
         quietSinceAudible = 0
         receivedAudio = false
-        playingUntil = 0
+        playingUntil = flushedPlayingUntil
         outputUntil = 0
         waited = 0
         val discarded = runCatching { sink.flushPcm() }
@@ -250,7 +261,7 @@ internal class VoicePlayback(
         outputUntil = now + duration(pending)
         if (next.audible) {
             audibleFrames--
-            playingUntil = outputUntil + SETTLE_MS
+            playingUntil = outputUntil + outputLatencyMs() + SETTLE_MS
             activity = now
             quietSinceAudible = 0
             lastSeen = now
@@ -261,12 +272,20 @@ internal class VoicePlayback(
     }
 
     suspend fun drain() {
-        val deadline = synchronized(this) { maxOf(clock(), outputUntil) + duration(MAX_PLAYBACK_BYTES) + SETTLE_MS }
+        val latency = synchronized(this) { outputLatencyMs() }
+        val deadline = synchronized(this) { maxOf(clock(), outputUntil) + latency + duration(MAX_PLAYBACK_BYTES) + SETTLE_MS }
+        var heldBefore = 0
         while (true) {
             synchronized(this) {
                 observe()
-                val held = room != null && sink.queuedBytes > 0
-                if (clock() >= deadline || queue.isEmpty() && clock() >= maxOf(playingUntil, outputUntil) && !held) return
+                val held = if (room != null) sink.queuedBytes.coerceAtLeast(0) else 0
+                val now = clock()
+                if (held > 0 || heldBefore > 0) {
+                    val activeHeld = if (held > 0) held else heldBefore
+                    outputUntil = maxOf(outputUntil, now + duration(activeHeld))
+                    heldBefore = held
+                }
+                if (now >= deadline || queue.isEmpty() && now >= maxOf(playingUntil, outputUntil + latency) && held == 0) return
             }
             delay(FRAME_MS)
         }

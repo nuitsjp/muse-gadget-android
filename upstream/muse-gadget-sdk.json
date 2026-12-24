@@ -1,9 +1,9 @@
 {
   "repo": "https://github.com/meta/muse-gadget-sdk.git",
   "branch": "main",
-  "baselineCommit": "dfff3ea5e2b97b493b0b6495cb290dd2221662ed",
-  "baselineCommitDate": "2026-12-20T13:26:02-08:00",
-  "baselineSubject": "esp32: Link reader: keep waiting after a take-back and judge parentless rows by their done (#895)",
+  "baselineCommit": "9d88f0fffa967bd9c766e8de48f7de63585c1a2b",
+  "baselineCommitDate": "2026-12-24T14:12:36-08:00",
+  "baselineSubject": "esp32: wake word: keep Link above the DMA floor on the Watcher (#932)",
   "scopeRules": [
     {
       "patterns": [

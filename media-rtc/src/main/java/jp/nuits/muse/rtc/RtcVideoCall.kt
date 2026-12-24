@@ -73,6 +73,7 @@ class RtcMediaSession(
     private val onVideoUnit: (ByteArray, Pair<Int, Int>?) -> Unit,
     private val udp: Boolean = true,
     private val tcp: Boolean = true,
+    internal val resolveHost: (String) -> Array<InetAddress> = InetAddress::getAllByName,
 ) {
     companion object {
         const val OPUS_PT = 111
@@ -145,9 +146,19 @@ class RtcMediaSession(
         // Do not retain the caller in a blocking DNS lookup during cancellation.
         workerJobs.add(scope.launch(Dispatchers.IO) {
             val candidates = LinkedHashSet<InetAddress>()
-            for (address in listOf(answer.ipv4, answer.ipv6, host)) {
+            for (address in listOf(answer.ipv4, answer.ipv6)) {
                 if (address.isEmpty()) continue
                 runCatching { InetAddress.getAllByName(address) }.getOrNull()?.let { candidates.addAll(it) }
+            }
+            var dnsError: Throwable? = null
+            if (host.isNotEmpty()) {
+                val resolved = runCatching { resolveHost(host) }
+                resolved.getOrNull()?.let { candidates.addAll(it) }
+                dnsError = resolved.exceptionOrNull()
+            }
+            if (candidates.isEmpty()) {
+                connected.completeExceptionally(dnsError ?: IOException("No media addresses available"))
+                return@launch
             }
             for (addr in candidates) {
                 if (!isActive || closed.get()) break

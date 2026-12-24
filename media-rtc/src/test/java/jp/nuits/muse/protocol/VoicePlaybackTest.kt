@@ -132,4 +132,48 @@ class VoicePlaybackTest {
         assertEquals(1L, input.stats.belowThresholdFrames)
         assertEquals(0.5, input.stats.mutedFraction, 0.0)
     }
+
+    @Test fun deviceOutputAndInputLatencyExtendHalfDuplexGateFlushAndDrain() = kotlinx.coroutines.runBlocking {
+        var t = 1000L
+        val latSink = object : VoicePcmSink {
+            override val queueCapacityBytes = 3840
+            override var queuedBytes = 0
+            override var outputLatencyMs = 300L
+            override fun writePcm(pcm: ByteArray): Int {
+                queuedBytes += pcm.size
+                return queuedBytes
+            }
+            override fun flushPcm() = queuedBytes.also { queuedBytes = 0 }
+        }
+        var inLat = 150L
+        val pb = VoicePlayback(latSink, true, {}, inputLatency = { inLat }) { t }
+        pb.audio(provider("p"), sound, true, "r")
+        pb.play()
+        // Frame duration 40ms + outputLatency 300ms + settle 200ms = 540ms; plus inputLatency 150ms = 690ms
+        latSink.queuedBytes = 0
+        t += 40
+        pb.observe()
+        // At t = 1040, finished = 1040 + 300 = 1340, playingUntil = 1540; gated until 1540 + 150 = 1690
+        t = 1689
+        assertTrue(pb.gated)
+        t = 1690
+        assertFalse(pb.gated)
+
+        // flush() preserves outputLatency + settle for hardware-buffered audio
+        pb.audio(provider("p2"), sound, true, "r2")
+        pb.play()
+        pb.flush()
+        // lastMoved = 1690, playingUntil = 1690 + 300 + 200 = 2190, gated until 2190 + 150 = 2340
+        t = 2339
+        assertTrue(pb.gated)
+        t = 2340
+        assertFalse(pb.gated)
+
+        // Clamping at MAX_DEVICE_LATENCY_MS (2000ms) and negative/throwing values
+        latSink.outputLatencyMs = 99_999L
+        inLat = -50L
+        assertEquals(2_000L, safeDeviceLatencyMs { latSink.outputLatencyMs })
+        assertEquals(0L, safeDeviceLatencyMs { inLat })
+        assertEquals(0L, safeDeviceLatencyMs { error("boom") })
+    }
 }

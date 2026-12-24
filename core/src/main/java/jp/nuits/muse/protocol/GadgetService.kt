@@ -57,6 +57,8 @@ class GadgetService(
     private var lastRefresh: Long? = null
     private var warned = false
     private var wake: Job? = null
+    @Volatile private var rejected: SavedPairing? = null
+    @Volatile private var rejectedHold = false
     @Volatile private var current: LinkSession? = null
     val session: LinkSession? get() = current?.takeIf { !stopped.isCompleted && it.isRegistered }
     val isRunning get() = started.get() && !stopped.isCompleted
@@ -121,11 +123,39 @@ class GadgetService(
         var owner: String? = null
         try {
             while (isActive && !stopped.isCompleted) {
-                val pairing = store.loadPairing()
-                if (pairing == null) {
+                val pairingStatus = store.pairingState()
+                if (pairingStatus.state == SavedPairingState.REJECTED) {
+                    val bad = pairingStatus.pairing
+                    if (bad != null && bad != rejected) {
+                        rejected = bad
+                        rejectedHold = false
+                    }
+                    if (bad != null) runCatching { store.reject(bad, hold = rejectedHold) }
                     onEvent(ServiceEvent.Unpaired)
                     waitForRetry(30_000, null)
                     continue
+                }
+                if (pairingStatus.state == SavedPairingState.UNCLEAR) {
+                    waitForRetry(30_000, null)
+                    continue
+                }
+                val pairing = if (pairingStatus.state == SavedPairingState.VALID) pairingStatus.pairing else null
+                if (pairing == null) {
+                    rejected = null
+                    rejectedHold = false
+                    onEvent(ServiceEvent.Unpaired)
+                    waitForRetry(30_000, null)
+                    continue
+                }
+                if (rejected != null) {
+                    if (pairing == rejected) {
+                        runCatching { store.reject(pairing, hold = rejectedHold) }
+                        onEvent(ServiceEvent.Unpaired)
+                        waitForRetry(30_000, null)
+                        continue
+                    }
+                    rejected = null
+                    rejectedHold = false
                 }
                 if (owner != pairing.pairingId) {
                     owner = pairing.pairingId
@@ -172,7 +202,11 @@ class GadgetService(
                 if (healthy) backoff.reset()
                 when (outcome) {
                     LinkOutcome.UNPAIRED -> {
-                        store.unpairIfOwner(owner)
+                        if (rejected != fresh) {
+                            rejected = fresh
+                            rejectedHold = false
+                            runCatching { store.reject(fresh, hold = false) }
+                        }
                         continue
                     }
                     LinkOutcome.AUTH_REJECTED, LinkOutcome.FORBIDDEN -> backoff.floor = 15_000
@@ -201,6 +235,11 @@ class GadgetService(
             onRegistered = { name ->
                 registered.compareAndSet(null, io.now())
                 onEvent(ServiceEvent.Registered(vmId, name))
+            },
+            onUnpaired = {
+                rejected = pairing
+                rejectedHold = false
+                runCatching { store.reject(pairing, hold = false) }
             },
         )
         current = link

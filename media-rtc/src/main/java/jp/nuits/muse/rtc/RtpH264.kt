@@ -52,16 +52,19 @@ object RtpCodec {
         val b0 = data[0].toInt() and 0xFF
         if ((b0 ushr 6) != 2) throw IllegalArgumentException("not RTP v2")
         var offset = 12 + 4 * (b0 and 0x0F)
+        var end = data.size
+        if (offset > end) throw IllegalArgumentException("bad RTP lengths")
         if ((b0 and 0x10) != 0) {
-            if (data.size < offset + 4) throw IllegalArgumentException("bad RTP extension")
+            if (offset + 4 > end) throw IllegalArgumentException("bad RTP extension length")
             val extWords = ((data[offset + 2].toInt() and 0xFF) shl 8) or (data[offset + 3].toInt() and 0xFF)
             offset += 4 + 4 * extWords
+            if (offset > end) throw IllegalArgumentException("bad RTP extension length")
         }
-        var end = data.size
         if ((b0 and 0x20) != 0) {
-            end -= (data[data.size - 1].toInt() and 0xFF)
+            val padding = data[data.size - 1].toInt() and 0xFF
+            if (padding <= 0 || padding > end - offset) throw IllegalArgumentException("bad RTP padding length")
+            end -= padding
         }
-        if (offset > end || offset < 0) throw IllegalArgumentException("bad RTP lengths")
         val b1 = data[1].toInt() and 0xFF
         val hdr = ByteBuffer.wrap(data, 2, 10).order(ByteOrder.BIG_ENDIAN)
         val seq = hdr.short.toInt() and 0xFFFF
@@ -321,12 +324,22 @@ class H264Depacketizer {
             kind in 1..23 -> nals.add(payload)
             kind == 24 -> { // STAP-A
                 var offset = 1
-                while (offset + 2 <= payload.size) {
+                if (offset == payload.size) {
+                    drop()
+                    return
+                }
+                while (offset < payload.size) {
+                    if (offset + 2 > payload.size) {
+                        drop()
+                        return
+                    }
                     val size = ((payload[offset].toInt() and 0xFF) shl 8) or (payload[offset + 1].toInt() and 0xFF)
                     offset += 2
-                    if (size > 0 && offset + size <= payload.size) {
-                        nals.add(payload.copyOfRange(offset, offset + size))
+                    if (size == 0 || offset + size > payload.size) {
+                        drop()
+                        return
                     }
+                    nals.add(payload.copyOfRange(offset, offset + size))
                     offset += size
                 }
             }

@@ -33,6 +33,8 @@ interface VoicePcmSource {
     val wakePreRollBytes: Int? get() = null
     /** Queued pre-roll / startup backlog bytes, or null if live unqueued capture. */
     fun backlogBytes(): Int? = null
+    /** Capture latency in ms from microphone to nextFrame(); capped at MAX_DEVICE_LATENCY_MS. */
+    val inputLatencyMs: Long get() = 0L
 }
 
 interface VoicePcmSink {
@@ -40,11 +42,16 @@ interface VoicePcmSink {
     val queueCapacityBytes: Int
     /** Currently queued unplayed bytes. */
     val queuedBytes: Int
+    /** Playback latency in ms after queuedBytes stops counting audio; capped at MAX_DEVICE_LATENCY_MS. */
+    val outputLatencyMs: Long get() = 0L
     /** Enqueues 24 kHz mono PCM16LE bytes and returns total bytes currently queued. */
     fun writePcm(pcm: ByteArray): Int
     /** Immediately stops and discards queued audio, returning discarded byte count. */
     fun flushPcm(): Int
 }
+
+internal fun safeDeviceLatencyMs(read: () -> Long): Long =
+    runCatching(read).getOrDefault(0L).coerceIn(0L, RealtimeVoiceCall.MAX_DEVICE_LATENCY_MS)
 
 class ReplyGate {
     companion object {
@@ -263,6 +270,7 @@ class RealtimeVoiceCall(
         const val MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * 4
         const val MAX_PLAYBACK_BYTES = SAMPLE_RATE * 2 * 5
         const val SETTLE_MS = 200L
+        const val MAX_DEVICE_LATENCY_MS = 2_000L
 
         fun pcmRms(pcm: ByteArray): Int {
             if (pcm.size < 2) return 0
@@ -365,7 +373,7 @@ class RealtimeVoiceCall(
         }) {
             val started = monotonicMs()
             source.wakePreRollBytes?.let(mic::armWake)
-            playback = VoicePlayback(sink, halfDuplex, onEvent)
+            playback = VoicePlayback(sink, halfDuplex, onEvent, inputLatency = { source.inputLatencyMs })
             if (stop.isCompleted) return@runOnce stop.await()
             // A suspended capture finalizer cannot delay explicit end-call past the join bound.
             val owner = SupervisorJob()
