@@ -386,32 +386,28 @@ class ProtocolConformanceTest {
 
     @Test
     fun preRollFrameBufferDiscardsWakeWordAndChimeBleedAndBoundsOverflow() {
-        val buf = PreRollFrameBuffer(maxPreRollFrames = 5, maxStartupFrames = 4)
-        // Push "Hey Muse" wake-word frames while in standby
-        for (i in 1..5) {
-            buf.pushFrame(byteArrayOf(i.toByte()), nowElapsedMs = i * 40L)
-        }
+        val buf = PreRollFrameBuffer(maxPreRollBytes = 6, maxStartupBytes = 8)
+        buf.pushFrame(byteArrayOf(1, 2, 3, 4), 0)
+        buf.pushFrame(byteArrayOf(5, 6, 7, 8), 1)
         assertNull(buf.pollTriggeredFrame())
-
-        // Trigger wake-word capture: must discard pre-wake "Hey Muse" frames and suppress wake chime window
+        buf.startCapture()
+        assertEquals(6, buf.preRollBytesAtTrigger)
+        assertArrayEquals(byteArrayOf(3, 4), buf.pollTriggeredFrame())
+        assertEquals(4, buf.backlogBytes())
+        buf.reset()
+        buf.pushFrame(byteArrayOf(1, 2), 30)
         buf.startCapture(includePreRoll = false, muteUntilElapsedMs = 500L)
         assertEquals(0, buf.preRollBytesAtTrigger)
+        buf.pushFrame(byteArrayOf(99, 99), 499L)
         assertNull(buf.pollTriggeredFrame())
-
-        // Chime frames before 500ms are suppressed
-        buf.pushFrame(byteArrayOf(99), nowElapsedMs = 300L)
-        buf.pushFrame(byteArrayOf(98), nowElapsedMs = 499L)
-        assertNull(buf.pollTriggeredFrame())
-
-        // Post-chime user speech frames are captured, and overflow drops oldest instead of crashing
-        for (v in 10..15) {
-            buf.pushFrame(byteArrayOf(v.toByte()), nowElapsedMs = 500L + v)
+        buf.pushFrame(ByteArray(8), 500L)
+        assertEquals(8, buf.backlogBytes())
+        org.junit.Assert.assertThrows(jp.nuits.muse.wakeword.WakeWordBacklogException::class.java) {
+            buf.pushFrame(ByteArray(2), 501L)
         }
-        // Capacity is 4, so oldest (10, 11) were evicted and 12..15 remain
-        assertArrayEquals(byteArrayOf(12), buf.pollTriggeredFrame())
-        assertArrayEquals(byteArrayOf(13), buf.pollTriggeredFrame())
-
-        // Hangup reset immediately stops delivering frames
+        org.junit.Assert.assertThrows(jp.nuits.muse.wakeword.WakeWordBacklogException::class.java) {
+            buf.pollTriggeredFrame()
+        }
         buf.reset()
         assertNull(buf.pollTriggeredFrame())
     }

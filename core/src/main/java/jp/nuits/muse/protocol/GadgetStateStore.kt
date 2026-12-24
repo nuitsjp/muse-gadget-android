@@ -58,6 +58,7 @@ data class SavedPairing(
     val nodeId: String,
     val preferredVmId: String = "",
     val pairingId: String = UUID.randomUUID().toString(),
+    val vmVerifiedAtSetup: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("access_token", accessToken)
@@ -72,6 +73,7 @@ data class SavedPairing(
         put("node_id", nodeId)
         if (preferredVmId.isNotEmpty()) put("preferred_vm_id", preferredVmId)
         put("pairing_id", pairingId)
+        put("vm_verified_at_setup", vmVerifiedAtSetup)
     }
 
     companion object {
@@ -94,11 +96,16 @@ data class SavedPairing(
                 sdkTokenHint = obj.optString("sdk_token_hint", "none"),
                 nodeId = nodeId,
                 preferredVmId = obj.optString("preferred_vm_id", ""),
+                vmVerifiedAtSetup = obj.opt("vm_verified_at_setup") == true,
                 pairingId = obj.string("pairing_id")?.takeIf { it.isNotBlank() } ?: return null,
             )
         }
     }
 }
+
+data class HeldPairing(val nodeId: String, val heldAt: Long)
+
+class AlreadyPairedException : IllegalStateException("Device is already paired")
 
 class GadgetStateStore(internal val dir: File) {
     internal val lock = Any()
@@ -133,6 +140,27 @@ class GadgetStateStore(internal val dir: File) {
     private val pairingFile = File(dir, "pairing.json")
     private val sdkTokenFile = File(dir, "sdk_token")
     private val rotationFile = File(dir, ".rotation.json")
+    private val heldFile = File(dir, ".pairing.held")
+
+    /** A refused refresh following an interrupted rotation. No credentials survive in this note. */
+    fun heldPairing(): HeldPairing? = synchronized(lock) {
+        val note = readJson(heldFile) ?: return null
+        HeldPairing(note.optString("node_id"), note.optLong("held_at"))
+    }
+
+    internal fun preparePairing(force: Boolean): Triple<GadgetIdentity, String?, String?> = synchronized(lock) {
+        val current = loadPairing()
+        if (!force && current != null) throw AlreadyPairedException()
+        val token = loadSdkToken()
+        Triple(loadOrCreateIdentity(), token, current?.pairingId)
+    }
+
+    /** A delayed VM response cannot replace a pairing made after this setup window opened. */
+    internal fun commitPairing(expectedId: String?, record: SavedPairing): Boolean = synchronized(lock) {
+        if (loadPairing()?.pairingId != expectedId) return false
+        saveNewPairing(record)
+        true
+    }
 
     fun loadOrCreateIdentity(): GadgetIdentity = synchronized(lock) {
         val existingMac = readJson(identityFile)?.optString("mac", "")?.takeIf {
@@ -167,6 +195,9 @@ class GadgetStateStore(internal val dir: File) {
         sdkTokenFile.delete()
     }
 
+    /** A failed or cancelled setup leaves this file untouched until a new pairing commits. */
+    fun hasUnreadablePairing(): Boolean = synchronized(lock) { pairingFile.isFile && loadPairing() == null }
+
     fun loadPairing(): SavedPairing? = synchronized(lock) {
         val obj = readJson(pairingFile) ?: return null
         SavedPairing.fromJson(obj)
@@ -174,12 +205,14 @@ class GadgetStateStore(internal val dir: File) {
 
     fun saveNewPairing(record: SavedPairing) = synchronized(lock) {
         require(record.pairingId.isNotBlank())
+        heldFile.delete()
         crashReports.clear()
         rotationFile.delete()
         writeAtomic(pairingFile, record.toJson().toString(2))
     }
 
     fun unpair() = synchronized(lock) {
+        heldFile.delete()
         crashReports.clear()
         rotationFile.delete()
         pairingFile.delete()
@@ -244,8 +277,12 @@ class GadgetStateStore(internal val dir: File) {
                 answer.status
             }
             if (effectiveStatus == 401) {
-                // Never leave a refused refresh token available to the periodic jobs.
                 unpair()
+                if (cutBefore) runCatching {
+                    val note = JSONObject().put("node_id", pairing.nodeId)
+                        .put("held_at", System.currentTimeMillis() / 1000L)
+                    writeAtomic(heldFile, note.toString())
+                }
             } else if (!cutBefore && !MuseApi.mayHaveRotated(effectiveStatus)) {
                 rotationFile.delete()
             }

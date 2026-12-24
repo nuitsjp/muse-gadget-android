@@ -109,9 +109,10 @@ class KotlinHelper:
     def __init__(self) -> None:
         cmd = [str(REPO_ROOT / "gradlew.bat")] if os.name == "nt" else ["sh", str(REPO_ROOT / "gradlew")]
         subprocess.run([*cmd, "-q", ":core:interopClasspath"], cwd=REPO_ROOT, check=True)
+        subprocess.run([sys.executable, str(REPO_ROOT / "scripts/build_opus.py"), "--host"], check=True)
         cp = (REPO_ROOT / "core/build/interop-classpath.txt").read_text(encoding="utf-8")
         self.proc = subprocess.Popen(
-            ["java", "-Dfile.encoding=UTF-8", "-cp", cp, "jp.nuits.muse.protocol.InteropCliMainKt"],
+            [str(Path(os.environ["JAVA_HOME"]) / "bin/java"), "-Dfile.encoding=UTF-8", f"-Djava.library.path={REPO_ROOT / 'downloads/opus-build-host'}", "-cp", cp, "jp.nuits.muse.protocol.InteropCliMainKt"],
             cwd=str(REPO_ROOT),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -282,7 +283,7 @@ def verify_ble_framing(kt: KotlinHelper) -> None:
     print("PASS: BLE 3-byte chunk framing (Kotlin<->Python)")
 
 
-def verify_pairing_v5(kt: KotlinHelper, sdk_dir: Path, *, wifi: bool) -> None:
+def verify_pairing_v5(kt: KotlinHelper, sdk_dir: Path, *, mode: str) -> None:
     from musegadget.pairing import (
         b64url_decode,
         b64url_encode,
@@ -390,21 +391,24 @@ def verify_pairing_v5(kt: KotlinHelper, sdk_dir: Path, *, wifi: bool) -> None:
     assert conf_obj["sdk_token"] == sdk_token
     provision = {"action": "provision_v2", "token_type": "device", "access_token": "synthetic-access",
                  "refresh_token": "synthetic-refresh"}
-    if wifi:
+    if mode != "TOKENS_ONLY":
         provision.update(ssid="test network", password="synthetic", auth="psk")
     sealed = AESGCM(m2d_key).encrypt(record_nonce(0, 1), json.dumps(provision).encode(), record_aad(sid_b64, 0, 1))
-    response = kt.call("provision", {"action": "pairing_encrypted", "session_id": sid_b64, "counter": "1",
-                                     "ciphertext": b64url_encode(sealed[:-16]), "tag": b64url_encode(sealed[-16:])})
-    assert response["saved"] and response["wifi"] == "optional" and response["tokenOnly"] != wifi
-    assert response["connects"] == response["checks"] == int(wifi)
+    envelope = {"action": "pairing_encrypted", "session_id": sid_b64, "counter": "1",
+                "ciphertext": b64url_encode(sealed[:-16]), "tag": b64url_encode(sealed[-16:])}
+    response = kt.call("provision", {"envelope": envelope, "mode": mode})
+    token_only = mode == "TOKENS_ONLY"
+    assert response["saved"] and response["wifi"] == ("optional" if token_only else "")
+    assert response["tokenOnly"] == token_only and response["checks"] == int(not token_only)
+    assert response["connects"] == int(mode == "CONFIGURE_WIFI")
     statuses = []
     for i, env in enumerate(response["statuses"], start=1):
         ct = b64url_decode(env["ciphertext"]) + b64url_decode(env["tag"])
         status = json.loads(AESGCM(d2m_key).decrypt(record_nonce(1, i), ct, record_aad(sid_b64, 1, i)))
         assert "sdk_token" not in status
         statuses.append(status["status"])
-    assert statuses == (["wifi_connecting", "wifi_connected", "auth_ok"] if wifi else ["auth_ok"])
-    print(f"PASS: Pairing v5 official vector, live handshake and encrypted provisioning (wifi={wifi})")
+    assert statuses == (["wifi_connecting", "wifi_connected", "auth_ok"] if not token_only else ["auth_ok"])
+    print(f"PASS: Pairing v5 official vector, live handshake and encrypted provisioning ({mode})")
 
 
 def verify_vm_select(kt: KotlinHelper, sdk_dir: Path) -> None:
@@ -541,7 +545,8 @@ def verify_reply(kt: KotlinHelper, sdk_dir: Path) -> None:
 
 
 def verify_turns(kt: KotlinHelper) -> None:
-    from musegadget.muse_turn import MuseTurn, ReplayScope
+    from musegadget.muse_turn import AgentStatus, MuseTurn, ReplayScope, Reply
+    import time
 
     def live(name, mid=None, parent=None, op="event", **fields):
         payload = {"session_id": "side", "message_id": mid, "parent_message_id": parent, **fields}
@@ -566,18 +571,32 @@ def verify_turns(kt: KotlinHelper) -> None:
         live("delta.message_start", "r3", "u3"), live("delta.text_append", "r3", "r3", text="Three"),
         live("message.assistant", "assistant-msg-r3", "u3", display_text="Three!"),
         live("task.status", task_id="root", status="completed"),
+        {"op": "retire"}, {"op": "open", "ignore": 10000},
+        live("agent.status", parent="u4", activity_code="thinking", activity_text="考え\x00中"),
+        {"op": "ack", "ack": "u4"}, live("delta.text_append", "late4", text="old"),
+        live("delta.message_done", "assistant-msg-late4", "u4", display_text="old"),
+        live("delta.text_append", "r4", "u4", text="draft"),
+        {"op": "abandon", "message_id": "assistant-msg-r4"},
+        live("agent.status", parent="u4", activity_code="online"),
+        live("message.assistant", "assistant-msg-r4", "u4", display_text="fixed"),
+        live("message.assistant", "r4", "u4", display_text=""),
+        live("task.status", parent="u4", status="completed"),
     ]
     scope = ReplayScope()
     expected = []
     for step in steps:
         op = step["op"]
         ack = {"message_id": step.get("ack"), "is_thread": True, "session_id": "side"}
+        changes = []
         if op == "open":
-            turn = MuseTurn("side", owns_chat=True, replay_scope=scope)
+            turn = MuseTurn("side", owns_chat=True, replay_scope=scope,
+                            ignore_parentless_until=time.monotonic() + step.get("ignore", 0) / 1000)
         elif op == "event":
-            turn.feed(step["value"])
+            changes = turn.feed(step["value"])
+        elif op == "abandon":
+            turn.abandon_reply(step["message_id"])
         elif op == "ack":
-            turn.acknowledge(ack, follow_up=step.get("follow_up", False))
+            changes = turn.acknowledge(ack, follow_up=step.get("follow_up", False))
         elif op == "expect":
             turn.expect_follow_up()
         elif op == "retire":
@@ -586,7 +605,11 @@ def verify_turns(kt: KotlinHelper) -> None:
             scope.observe_idle(step["value"], "side")
         elif op == "stop":
             scope.retire_request(ack)
-        expected.append({"replies": [[key, r.text, r.done, r.bound] for key, r in turn.replies.items()],
+        events = [["reply", e.message_id] if isinstance(e, Reply) else
+                  ["status", e.activity_code, e.activity_text] if isinstance(e, AgentStatus) else ["finished"]
+                  for e in changes]
+        expected.append({"replies": [[key, r.text, r.done, r.bound, r.streamed] for key, r in turn.replies.items()],
+                         "events": events,
                          "complete": turn.complete(turn.last_activity), "terminal": turn.task_finished})
 
     actual = kt.call("turns", {"steps": steps})["states"]
@@ -595,13 +618,40 @@ def verify_turns(kt: KotlinHelper) -> None:
     print(f"PASS: ReplayScope and follow_up matched Python after each of {len(steps)} steps")
 
 
+def verify_wav(kt):
+    import io
+    import wave
+    for rate, channels, width in ((24000, 1, 2), (16000, 1, 2), (24000, 2, 2), (24000, 1, 1)):
+        pcm = bytes(range(251)) * 16
+        data = io.BytesIO()
+        with wave.open(data, "wb") as out:
+            out.setparams((channels, width, rate, 0, "NONE", "not compressed"))
+            out.writeframes(pcm)
+        result = kt.call("wav", {"data": b64e(data.getvalue())})
+        if (rate, channels, width) == (24000, 1, 2):
+            assert result["sizes"] == [1920, 1920, 176]
+            with wave.open(io.BytesIO(b64d(result["output"])), "rb") as wav:
+                assert wav.readframes(10000) == pcm
+                assert wav.getparams()[:4] == (1, 2, 24000, 2008)
+            assert kt.call("wav", {"data": b64e(data.getvalue()[:-1])})["invalid"]
+        else:
+            assert result["invalid"]
+    print("PASS: WAV 24 kHz, short final frame and invalid formats")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--commit", default=None, help="Override upstream SDK commit to verify against")
+    ap.add_argument("--contracts-only", action="store_true", help="Check reviewed interfaces and test mappings without a JVM")
+    ap.add_argument("--linux-reference", type=Path, help="Output of linux_reference.py for this commit")
     args = ap.parse_args()
 
     sdk_dir, target_commit = ensure_sdk(args.commit)
     print(f"Verifying Kotlin implementation against Python SDK ({target_commit[:12]}) at {sdk_dir}")
+    from contracts import verify_contracts
+    verify_contracts(sdk_dir)
+    if args.contracts_only:
+        return
     sys.path.insert(0, str(sdk_dir / "linux" / "src"))
     kt = KotlinHelper()
     try:
@@ -609,17 +659,25 @@ def main() -> None:
         verify_noise_framing(kt)
         verify_noise_envelope(kt)
         verify_ble_framing(kt)
-        for wifi in (False, True):
-            verify_pairing_v5(kt, sdk_dir, wifi=wifi)
+        for mode in ("CURRENT_CONNECTION", "CONFIGURE_WIFI", "TOKENS_ONLY"):
+            verify_pairing_v5(kt, sdk_dir, mode=mode)
         verify_vm_select(kt, sdk_dir)
+        from linux_reference import verify_linux
+        verify_linux(kt, target_commit, args.linux_reference)
         verify_extra(kt, sdk_dir)
+        verify_wav(kt)
         verify_reply(kt, sdk_dir)
         verify_turns(kt)
         from link_peer import verify_link
         verify_link(kt)
+        from voice_peer import verify_voice
+        verify_voice(kt)
     finally:
         kt.close()
-    print("ALL CROSS-LANGUAGE INTEROP CHECKS PASSED")
+    if args.linux_reference or sys.platform == "linux":
+        print("ALL CROSS-LANGUAGE INTEROP CHECKS PASSED")
+    else:
+        print("PARTIAL: host checks passed, Linux reference checks were skipped")
 
 
 if __name__ == "__main__":

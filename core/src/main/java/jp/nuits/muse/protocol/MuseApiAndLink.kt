@@ -44,7 +44,6 @@ import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 data class MuseVmEntry(
     val vmUrl: String,
@@ -67,7 +66,7 @@ data class TokenRefreshAnswer(
 )
 
 object MuseApi {
-    const val APP_VERSION = "0.1.0"
+    const val APP_VERSION = "0.2.0"
     const val FETCH_PATH = "/fetch_vms"
     const val REFRESH_PATH = "/device_token/refresh"
     const val WAKE_PATH = "/vm/wake"
@@ -118,7 +117,7 @@ object MuseApi {
             .addNetworkInterceptor(SAFE_RETRY_AFTER_INTERCEPTOR)
             .followRedirects(false)
             .followSslRedirects(false)
-            .connectTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(5, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .pingInterval(20, TimeUnit.SECONDS)
@@ -136,6 +135,11 @@ object MuseApi {
         if (dot <= 0) return ""
         val label = hostPart.substring(0, dot)
         return if (VM_LABEL_RE.matches(label)) label else ""
+    }
+
+    fun requireVm(vms: List<MuseVmEntry>, vmId: String): MuseVmEntry {
+        require(vmId.isNotBlank())
+        return requireNotNull(vms.singleOrNull { vmSessionId(it) == vmId }) { "VM ID must match exactly one leased VM" }
     }
 
     fun selectVm(vms: List<MuseVmEntry>, preferredVmId: String? = null): MuseVmEntry? {
@@ -196,7 +200,11 @@ object MuseApi {
         return resolved.takeIf { sameOrigin(baseUrl, it) }
     }
 
-    internal fun executeWithinOrigin(initialRequest: Request, client: OkHttpClient = httpClient): Response {
+    internal fun executeWithinOrigin(
+        initialRequest: Request,
+        client: OkHttpClient = httpClient,
+        deadlineNanos: Long? = null,
+    ): Response {
         val safeClient = if (SAFE_RETRY_AFTER_INTERCEPTOR in client.networkInterceptors) {
             client
         } else {
@@ -205,7 +213,13 @@ object MuseApi {
         var req = initialRequest
         var redirects = 0
         while (true) {
-            val resp = safeClient.newCall(req).execute()
+            val call = safeClient.newCall(req)
+            if (deadlineNanos != null) {
+                val remaining = deadlineNanos - System.nanoTime()
+                if (remaining <= 0) throw java.net.SocketTimeoutException("VM lookup timed out")
+                call.timeout().timeout(remaining, TimeUnit.NANOSECONDS)
+            }
+            val resp = call.execute()
             val code = resp.code
             if (code !in intArrayOf(301, 302, 303, 307, 308)) {
                 return resp
@@ -227,7 +241,14 @@ object MuseApi {
         }
     }
 
-    fun fetchVmsWithStatus(accessToken: String, apiRoot: String = ServerHosts.DEFAULT_API_BASE): Pair<List<MuseVmEntry>, Int?> {
+    fun fetchVmsWithStatus(accessToken: String, apiRoot: String = ServerHosts.DEFAULT_API_BASE): Pair<List<MuseVmEntry>, Int?> =
+        fetchVmsWithStatus(accessToken, apiRoot) {}
+
+    internal fun fetchVmsWithStatus(
+        accessToken: String,
+        apiRoot: String,
+        onFailure: (Exception) -> Unit,
+    ): Pair<List<MuseVmEntry>, Int?> {
         val req = Request.Builder()
             .url(apiRoot.trimEnd('/') + FETCH_PATH)
             .get()
@@ -236,10 +257,12 @@ object MuseApi {
             .header("User-Agent", userAgent())
             .build()
         val resp = try {
-            executeWithinOrigin(req)
-        } catch (_: IOException) {
+            executeWithinOrigin(req, deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(15))
+        } catch (e: IOException) {
+            onFailure(e)
             return emptyList<MuseVmEntry>() to null
-        } catch (_: RuntimeException) {
+        } catch (e: RuntimeException) {
+            onFailure(e)
             return emptyList<MuseVmEntry>() to null
         }
         resp.use { r ->
@@ -247,13 +270,15 @@ object MuseApi {
                 return emptyList<MuseVmEntry>() to r.code
             }
             val text = try {
-                r.body?.string() ?: ""
-            } catch (_: Exception) {
-                return emptyList<MuseVmEntry>() to r.code
+                r.body?.bytes()?.decodeToString(throwOnInvalidSequence = true) ?: ""
+            } catch (e: Exception) {
+                onFailure(e)
+                return emptyList<MuseVmEntry>() to null
             }
             val data = try {
                 JSONObject(text)
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                onFailure(e)
                 return emptyList<MuseVmEntry>() to null
             }
             if (data.optString("error_title", "").isNotEmpty() || data.optString("backend_error_code", "").isNotEmpty()) {
@@ -263,15 +288,15 @@ object MuseApi {
             val list = mutableListOf<MuseVmEntry>()
             for (i in 0 until arr.length()) {
                 val entry = arr.optJSONObject(i) ?: continue
-                val url = entry.optString("vm_ws_url", "").ifEmpty { entry.optString("vm_url", "") }
-                val token = entry.optString("vm_auth_token", "")
+                val url = (entry.opt("vm_ws_url") as? String).orEmpty().ifEmpty { (entry.opt("vm_url") as? String).orEmpty() }
+                val token = (entry.opt("vm_auth_token") as? String).orEmpty()
                 if (url.isNotEmpty() && token.isNotEmpty()) {
                     list.add(
                         MuseVmEntry(
                             vmUrl = url,
                             vmAuthToken = token,
                             vmName = entry.optString("vm_name", ""),
-                            vmId = entry.optString("vm_id", ""),
+                            vmId = (entry.opt("vm_id") as? String).orEmpty(),
                             isDefault = entry.optBoolean("default", false),
                             suspended = entry.optString("vm_state") == "SUSPENDED",
                         )
@@ -422,13 +447,14 @@ data class DeviceDescription(
     val version: String,
     val modelId: String = "android",
     val modelName: String = "Android",
-    val guide: String,
+    val guide: String? = null,
     val capabilities: JSONObject? = null,
 ) {
     init {
         require(modelId.matches(Regex("[a-z0-9-]{1,64}")))
         require(modelName.length in 1..128 && modelName.all { it in ' '..'~' && it != '"' && it != '\\' })
-        require(guide.toByteArray().size in 1..4096)
+        require(guide == null || guide.toByteArray().size in 1..4096)
+        require(capabilities == null || guide != null) { "Capabilities are part of device.guide" }
     }
 
     internal fun guidePayload() = JSONObject().put("format", "markdown").put("guide", guide)
@@ -436,7 +462,10 @@ data class DeviceDescription(
 
     internal fun registerMessage(requestId: String): JSONObject {
         val cmds = JSONObject()
-        cmds.put(
+        cmds.put("device.health", JSONObject()
+            .put("description", "Device uptime, load, memory, storage, temperature and software version.")
+            .put("required", JSONObject()).put("optional", JSONObject()))
+        if (guide != null) cmds.put(
             "device.guide",
             JSONObject()
                 .put("description", "Return the Markdown guide describing this Muse gadget.")
@@ -495,10 +524,9 @@ object ControlFraming {
                 if (all.size - offset < 4 + len) break
                 offset += 4
                 if (len > 0) {
-                    val slice = String(all, offset, len, Charsets.UTF_8)
                     offset += len
                     try {
-                        result.add(JSONObject(slice))
+                        result.add(strictObject(all.decodeToString(offset - len, offset, throwOnInvalidSequence = true)))
                     } catch (_: Exception) {
                     }
                 }
@@ -514,67 +542,135 @@ object ControlFraming {
 
 class ResponseSizeException internal constructor() : IOException("Response stream byte limit exceeded")
 
+class HttpStatusException(val status: Int, val body: ByteArray) : IOException("Request refused: HTTP $status")
+
+/** The envelope decoder runs once per link. HTTP order and limits belong to each stream. */
+private class ResponseOrder {
+    var status: Int? = null
+        private set
+    @Volatile var ended = false
+        private set
+
+    fun accept(value: ServiceFrameValue): ByteArray {
+        if (ended) throw IOException("Response data after EOF")
+        return when (value) {
+            is ServiceFrameValue.Reset -> throw IOException("Request stream reset")
+            is ServiceFrameValue.Response -> {
+                if (status != null || value.status !in 100..599) throw IOException("Invalid or duplicate response head")
+                status = value.status
+                ended = value.endBody
+                value.body
+            }
+            is ServiceFrameValue.BodyChunk -> {
+                if (status == null) throw IOException("Response body before head")
+                ended = value.endBody
+                value.data
+            }
+            else -> throw IOException("Unexpected request frame")
+        }
+    }
+}
+
+internal class BufferedCall {
+    private val order = ResponseOrder()
+    private val body = ByteArrayOutputStream()
+    val done = CompletableDeferred<Pair<Int, ByteArray>>()
+
+    fun onFrame(value: ServiceFrameValue) {
+        if (done.isCompleted) return
+        try {
+            val data = order.accept(value)
+            if (data.size > 1024 * 1024 - body.size()) throw ResponseSizeException()
+            body.write(data)
+            if (order.ended) done.complete(order.status!! to body.toByteArray())
+        } catch (e: IOException) {
+            done.completeExceptionally(e)
+        }
+    }
+}
+
 class DuplexNoiseStream internal constructor(
     private val session: LinkSession,
     val streamId: Long,
     private val service: NoiseServiceType,
     private val maxBufferBytes: Int,
+    maxBufferChunks: Int = 256,
+    private val coalesce: Boolean = false,
 ) {
-    private val buffered = AtomicInteger()
-    private val chunks = Channel<ByteArray>(capacity = 256)
+    private val order = ResponseOrder()
+    private var buffered = 0
+    internal class Chunk(val bytes: ByteArray, var size: Int = bytes.size)
+    private val chunks = Channel<Chunk>(capacity = if (coalesce) Channel.UNLIMITED else maxBufferChunks)
+    private var tail: Chunk? = null
     private val responseReady = CompletableDeferred<Int>()
-    private val closed = AtomicBoolean(false)
-    private val inputClosed = AtomicBoolean(false)
+    @Volatile private var failure: Throwable? = null
+    @Volatile private var closed = false
+    private val inputClosed = AtomicBoolean()
+    private val endLock = Mutex()
+    @Volatile private var eofSent = false
+    private var closeComplete = false
+    val ended get() = order.ended
     var responseHeaders: List<NoiseHeader> = emptyList()
         private set
 
-    private fun enqueue(bytes: ByteArray) {
-        if (bytes.isEmpty()) return
-        val tooLarge = buffered.addAndGet(bytes.size) > maxBufferBytes
-        if (tooLarge || chunks.trySend(bytes).isFailure) {
-            buffered.addAndGet(-bytes.size)
-            fail(if (tooLarge) ResponseSizeException() else IOException("Response stream buffer full"))
-        }
-    }
-
+    @Synchronized
     internal fun onFrame(value: ServiceFrameValue) {
-        if (closed.get()) return
-        when (value) {
-            is ServiceFrameValue.Response -> {
+        if (closed || failure != null) return
+        try {
+            val data = order.accept(value)
+            if (value is ServiceFrameValue.Response) {
                 responseHeaders = value.headers
                 responseReady.complete(value.status)
-                enqueue(value.body)
-                if (value.endBody) {
-                    chunks.close()
+            }
+            if (data.isNotEmpty()) {
+                if (data.size > maxBufferBytes - buffered) throw ResponseSizeException()
+                buffered += data.size
+                if (coalesce) {
+                    var offset = 0
+                    while (offset < data.size) {
+                        val last = tail
+                        val part = last ?: Chunk(ByteArray(minOf(maxBufferBytes, 16 * 1024)), 0)
+                        val n = minOf(part.bytes.size - part.size, data.size - offset)
+                        data.copyInto(part.bytes, part.size, offset, offset + n)
+                        offset += n
+                        part.size += n
+                        tail = part.takeIf { it.size < it.bytes.size }
+                        if (last == null && chunks.trySend(part).isFailure) throw IOException("Stream already closed")
+                    }
+                } else if (chunks.trySend(Chunk(data)).isFailure) {
+                    throw IOException("Response stream buffer full")
                 }
             }
-            is ServiceFrameValue.BodyChunk -> {
-                enqueue(value.data)
-                if (value.endBody) {
-                    chunks.close()
-                }
-            }
-            is ServiceFrameValue.Reset -> {
-                val err = IOException("Stream reset: ${value.code} ${value.reason}")
-                responseReady.completeExceptionally(err)
-                chunks.close(err)
-            }
-            is ServiceFrameValue.Request -> Unit
+            if (ended) chunks.close()
+        } catch (e: IOException) {
+            fail(e)
         }
     }
 
-    internal fun fail(err: Throwable) {
-        responseReady.completeExceptionally(err)
-        chunks.close(err)
+    @Synchronized
+    internal fun fail(error: Throwable) {
+        if (failure == null) failure = error
+        responseReady.completeExceptionally(error)
+        chunks.close(error)
+    }
+
+    private fun ensureOpen() {
+        failure?.let { throw it }
+        if (closed) throw IOException("Request stream closed")
     }
 
     /** Await the HTTP status including non-2xx responses, leaving the body to the caller. */
-    suspend fun awaitStatus(): Int = responseReady.await()
+    suspend fun awaitStatus(): Int = responseReady.await().also { ensureOpen() }
 
     suspend fun waitResponse(): Int {
         val status = awaitStatus()
         if (status !in 200..299) {
-            throw IOException("Request refused: HTTP $status")
+            val body = ByteArrayOutputStream()
+            while (body.size() < 65536) {
+                val chunk = readChunk() ?: break
+                body.write(chunk, 0, minOf(chunk.size, 65536 - body.size()))
+            }
+            throw HttpStatusException(status, body.toByteArray())
         }
         return status
     }
@@ -583,44 +679,73 @@ class DuplexNoiseStream internal constructor(
 
     internal val onChunk get() = chunks.onReceiveCatching
 
-    internal fun takeChunk(result: ChannelResult<ByteArray>): ByteArray? {
+    @Synchronized internal fun takeChunk(result: ChannelResult<Chunk>): ByteArray? {
+        if (coalesce) ensureOpen()
+        if (closed) throw IOException("Request stream closed")
         if (result.isClosed) {
+            ensureOpen()
             result.exceptionOrNull()?.let { throw it }
             return null
         }
-        return result.getOrNull()?.also { buffered.addAndGet(-it.size) }
+        val part = result.getOrThrow()
+        if (tail === part) tail = null
+        buffered -= part.size
+        return if (part.size == part.bytes.size) part.bytes else part.bytes.copyOf(part.size)
     }
 
     suspend fun sendBody(data: ByteArray, endBody: Boolean = false, beforeEncryptCheck: (() -> Unit)? = null) {
-        check(!closed.get() && !inputClosed.get()) { "Stream input already closed" }
+        ensureOpen()
         require(data.size <= 65536) { "Stream chunk exceeds 64 KiB" }
-        if (endBody) inputClosed.set(true)
-        session.sendStreamChunk(streamId, data, service, endBody, beforeEncryptCheck)
+        if (endBody) {
+            check(inputClosed.compareAndSet(false, true)) { "Stream input already closed" }
+            endLock.withLock { send(data, true, beforeEncryptCheck) }
+        } else {
+            check(!inputClosed.get()) { "Stream input already closed" }
+            send(data, false, beforeEncryptCheck)
+        }
+    }
+
+    private suspend fun send(data: ByteArray, end: Boolean, beforeEncryptCheck: (() -> Unit)? = null) {
+        session.sendStreamChunk(streamId, data, service, end) {
+            ensureOpen()
+            check(!eofSent) { "Stream input already closed" }
+            beforeEncryptCheck?.invoke()
+            if (end) eofSent = true
+        }
     }
 
     suspend fun halfClose() {
-        if (inputClosed.compareAndSet(false, true) && !closed.get()) {
-            session.sendStreamChunk(streamId, ByteArray(0), service, endBody = true, beforeEncryptCheck = null)
+        inputClosed.set(true)
+        endLock.withLock {
+            ensureOpen()
+            if (!eofSent) send(ByteArray(0), true)
         }
     }
 
     suspend fun close() {
-        if (closed.compareAndSet(false, true)) {
-            responseReady.completeExceptionally(IOException("Stream closed"))
-            chunks.close()
-            session.removeStream(streamId)
-            session.resetStream(streamId, service)
+        closed = true
+        responseReady.completeExceptionally(IOException("Stream closed"))
+        chunks.cancel()
+        synchronized(this) { tail = null }
+        withContext(NonCancellable) {
+            endLock.withLock {
+                if (!closeComplete) {
+                    if (!(ended && eofSent)) session.resetStream(streamId, service)
+                    session.removeStream(streamId)
+                    closeComplete = true
+                }
+            }
         }
     }
 }
 
 class LinkSession(
     private val noiseHost: String,
-    private val vmId: String,
+    val vmId: String,
     private val vmAuthToken: String,
     val device: DeviceDescription,
     private val registerDevice: Boolean = true,
-    private val appId: String? = null,
+    appId: String? = null,
     private val ownerGuard: () -> Boolean = { true },
     private val onRegistered: (museName: String?) -> Unit = {},
     private val commands: LinkSession.() -> List<Command> = { emptyList() },
@@ -629,6 +754,9 @@ class LinkSession(
     private val httpClient: OkHttpClient = MuseApi.httpClient,
     private val handshakeTimeoutMs: Long = 20_000L,
     private val noiseUrlOverride: String? = null,
+    private val commandSlots: CommandSlots = CommandSlots(),
+    /** Receives a registered name (or "unknown") and received, started, ok, dropped or an error code. */
+    private val onCommandEvent: (name: String, event: String) -> Unit = { _, _ -> },
 ) {
     companion object {
         private val nextSessionSeq = java.util.concurrent.atomic.AtomicLong(0L)
@@ -637,6 +765,7 @@ class LinkSession(
     }
 
     internal val sessionSeq: Long = nextSessionSeq.incrementAndGet()
+    val isRegistered get() = registered.isCompleted && !registered.isCancelled && isReadyAndOpen
     private val started = AtomicBoolean()
     private val sendMutex = Mutex()
     private val chatWaits = mutableMapOf<String?, ChatWait>()
@@ -672,7 +801,7 @@ class LinkSession(
     }
 
     // Parentless answers cannot be attributed to two outstanding sends on the same chat.
-    internal suspend fun withChatLock(sessionId: String?, action: suspend () -> List<ChatReply>): List<ChatReply> {
+    internal suspend fun <T> withChatLock(sessionId: String?, action: suspend () -> T): T {
         val wait = synchronized(chatWaits) {
             chatWaits.getOrPut(sessionId, ::ChatWait).also { it.users++ }
         }
@@ -685,15 +814,12 @@ class LinkSession(
         }
     }
 
-    private class BufferedCall {
-        var status = 0
-        val body = ByteArrayOutputStream()
-        val done = CompletableDeferred<Pair<Int, ByteArray>>()
-    }
+    private val appId = appId?.let(::validateAppId)
 
-    private fun buildNoiseUrl(): String {
+    internal fun buildNoiseUrl(): String {
         if (!noiseUrlOverride.isNullOrEmpty()) return noiseUrlOverride
         val encodedVm = URLEncoder.encode(vmId, "UTF-8").replace("+", "%20")
+            .replace("%21", "!").replace("%7E", "~").replace("%27", "'").replace("%28", "(").replace("%29", ")")
         val base = "wss://$noiseHost/v1/noise?vm_id=$encodedVm"
         return if (appId != null) {
             "$base&app_id=${URLEncoder.encode(appId, "UTF-8")}"
@@ -704,15 +830,15 @@ class LinkSession(
 
     fun isOwned(): Boolean = ownerGuard()
 
-    suspend fun waitTransportReady(timeoutMs: Long = 25_000L) {
-        withTimeout(timeoutMs) {
-            transportReady.await()
-        }
+    suspend fun waitTransportReady(timeoutMs: Long = 20_000L) {
+        withTimeout(timeoutMs) { transportReady.await() }
+        if (!isReadyAndOpen) throw IOException("Noise session closed")
     }
 
-    suspend fun waitRegistered(timeoutMs: Long = 25_000L) {
+    suspend fun waitRegistered(timeoutMs: Long = 20_000L) {
         check(registerDevice)
         withTimeout(timeoutMs) { registered.await() }
+        if (!isReadyAndOpen) throw IOException("Registered session closed")
     }
 
     suspend fun run(stopSignal: CompletableDeferred<Unit>): LinkOutcome {
@@ -722,7 +848,10 @@ class LinkSession(
         try {
             if (!isOwned()) return LinkOutcome.CLOSED
             val wsClient = httpClient.newBuilder()
-                .retryOnConnectionFailure(false)
+                // Let OkHttp try the next DNS route before the WebSocket upgrade.
+                // LINK registration still starts only after onOpen.
+                .retryOnConnectionFailure(true)
+                .connectTimeout(5, TimeUnit.SECONDS)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .apply {
@@ -921,7 +1050,7 @@ class LinkSession(
             enc.frames
         }
         registerReqId = UUID.randomUUID().toString()
-        dispatcher = CommandDispatcher(device, commands(), registerReqId)
+        dispatcher = CommandDispatcher(device, commands(), registerReqId, commandSlots, onCommandEvent)
         if (dispatcher.omitted.isNotEmpty()) onCommandsOmitted(dispatcher.omitted)
         val regMsg = dispatcher.registration
         val payload = ControlFraming.encodeMessage(regMsg)
@@ -962,43 +1091,7 @@ class LinkSession(
                 continue
             }
 
-            val bufReq = bufferedRequests[sid]
-            if (bufReq != null) {
-                when (valObj) {
-                    is ServiceFrameValue.Response -> {
-                        bufReq.status = valObj.status
-                        if (valObj.body.size > 1024 * 1024) {
-                            bufferedRequests.remove(sid)
-                            bufReq.done.completeExceptionally(IOException("Response exceeded 1 MiB"))
-                            continue
-                        }
-                        if (valObj.body.isNotEmpty()) bufReq.body.write(valObj.body)
-                        if (valObj.endBody) {
-                            bufferedRequests.remove(sid)
-                            bufReq.done.complete(bufReq.status to bufReq.body.toByteArray())
-                        }
-                    }
-                    is ServiceFrameValue.BodyChunk -> {
-                        if (valObj.data.isNotEmpty()) {
-                            if (bufReq.body.size() + valObj.data.size > 1024 * 1024) {
-                                bufferedRequests.remove(sid)
-                                bufReq.done.completeExceptionally(IOException("Response exceeded 1 MiB"))
-                            } else {
-                                bufReq.body.write(valObj.data)
-                            }
-                        }
-                        if (valObj.endBody) {
-                            bufferedRequests.remove(sid)
-                            bufReq.done.complete(bufReq.status to bufReq.body.toByteArray())
-                        }
-                    }
-                    is ServiceFrameValue.Reset -> {
-                        bufferedRequests.remove(sid)
-                        bufReq.done.completeExceptionally(IOException("Request reset"))
-                    }
-                    else -> Unit
-                }
-            }
+            bufferedRequests[sid]?.onFrame(valObj)
         }
     }
 
@@ -1009,7 +1102,7 @@ class LinkSession(
             val event = msg.optString("event", "")
             if (msg.optString("id", "") == registerReqId && method.isEmpty()) {
                 val hasErr = msg.has("error") && !msg.isNull("error")
-                val okField = if (msg.has("ok")) msg.optBoolean("ok", false) else true
+                val okField = !msg.has("ok") || msg.opt("ok") == true
                 if (hasErr || !okField) throw RegistrationRejected()
                 if (!registered.isCompleted && isReadyAndOpen) {
                     crashReports?.sendPending { report -> sendControl(report) }
@@ -1026,11 +1119,11 @@ class LinkSession(
             } else if (event == "link.unpaired" || event == "node.unpaired" || method == "link.unpaired") {
                 throw UnpairedSignal()
             } else if (registered.isCompleted && method == "link.invoke") {
-                val id = msg.opt("id") as? String ?: continue
+                val id = msg.opt("id") as? String ?: ""
                 val name = msg.opt("command") as? String ?: ""
                 val params = msg.opt("params") ?: JSONObject()
                 scope.launch {
-                    dispatcher.dispatch(id, name, params, ::isOwned)?.let { sendControl(it) }
+                    dispatcher.dispatch(id, name, params) { isReadyAndOpen }?.let { sendControl(it) }
                 }
             }
         }
@@ -1052,7 +1145,7 @@ class LinkSession(
             )
             val (status, body) = request("GET", "/api/gadget/me", ByteArray(0), headers, NoiseServiceType.GADGET, 15_000L)
             if (status in 200..299) {
-                val json = JSONObject(String(body, Charsets.UTF_8))
+                val json = strictObject(body.decodeToString(throwOnInvalidSequence = true))
                 val name = json.optJSONObject("result")?.optString("muse_name", "")?.trim()
                 if (!name.isNullOrEmpty()) {
                     museName = name
@@ -1068,11 +1161,12 @@ class LinkSession(
         body: ByteArray = ByteArray(0),
         headers: List<NoiseHeader> = emptyList(),
         service: NoiseServiceType = NoiseServiceType.DAEMON,
-        timeoutMs: Long = 30_000L,
+        timeoutMs: Long = 60_000L,
     ): Pair<Int, ByteArray> {
         val call = BufferedCall()
         val upload = body.size > MAX_INLINE_REQUEST_BYTES
         var sid = 0L
+        var completed = false
         try {
             sendEncrypted {
                 val enc = if (upload) transport.startStreamRequest(method, path, service, headers)
@@ -1090,9 +1184,9 @@ class LinkSession(
                     sendStreamChunk(sid, body.copyOfRange(start, end), service, end == body.size, null)
                 }
             }
-            return withTimeout(timeoutMs) { call.done.await() }
+            return withTimeout(timeoutMs) { call.done.await() }.also { completed = true }
         } finally {
-            if (sid != 0L && bufferedRequests.remove(sid, call)) resetStream(sid, service)
+            if (sid != 0L && bufferedRequests.remove(sid, call) && !completed) resetStream(sid, service)
         }
     }
 
@@ -1102,17 +1196,43 @@ class LinkSession(
         headers: List<NoiseHeader> = emptyList(),
         service: NoiseServiceType = NoiseServiceType.DAEMON,
         maxBufferBytes: Int = 2 * 1024 * 1024,
+        maxBufferChunks: Int = 256,
+        coalesce: Boolean = false,
     ): DuplexNoiseStream {
-        require(maxBufferBytes > 0)
+        require(maxBufferBytes > 0 && maxBufferChunks > 0)
         var stream: DuplexNoiseStream? = null
         sendEncrypted {
             val enc = transport.startStreamRequest(method, path, service, headers)
-            val s = DuplexNoiseStream(this, enc.streamId, service, maxBufferBytes)
+            val s = DuplexNoiseStream(this, enc.streamId, service, maxBufferBytes, maxBufferChunks, coalesce)
             streams[enc.streamId] = s
             stream = s
             enc.frames
         }
         return stream!!
+    }
+
+    /** Read a bounded HTTP response, including non-2xx status and headers. Cancel unfinished reads on exit. */
+    suspend fun <T> streamHttp(
+        method: String,
+        path: String,
+        body: ByteArray = byteArrayOf(),
+        headers: List<NoiseHeader> = emptyList(),
+        maxBufferBytes: Int = 1024 * 1024,
+        consume: suspend (status: Int, stream: DuplexNoiseStream) -> T,
+    ): T {
+        val stream = openStreamRequest(method, path, headers + listOf(
+            NoiseHeader("x-request-id", UUID.randomUUID().toString()), NoiseHeader("x-app-id", "musegadget")
+        ), maxBufferBytes = maxBufferBytes, coalesce = true)
+        try {
+            if (body.isEmpty()) stream.halfClose()
+            for (offset in body.indices step REQUEST_CHUNK_BYTES) {
+                val end = minOf(offset + REQUEST_CHUNK_BYTES, body.size)
+                stream.sendBody(body.copyOfRange(offset, end), endBody = end == body.size)
+            }
+            return consume(withTimeout(60_000) { stream.awaitStatus() }, stream)
+        } finally {
+            stream.close()
+        }
     }
 
     internal suspend fun sendStreamChunk(
@@ -1127,10 +1247,14 @@ class LinkSession(
         }
     }
 
+    internal suspend fun publishReset(streamId: Long, service: NoiseServiceType) {
+        sendEncrypted { transport.encryptReset(streamId, service, "consumer closed") }
+    }
+
     internal suspend fun resetStream(streamId: Long, service: NoiseServiceType) {
         withContext(NonCancellable) {
             try {
-                sendEncrypted { transport.encryptReset(streamId, service, "consumer closed") }
+                withTimeout(1_000) { publishReset(streamId, service) }
             } catch (_: Exception) {
                 // A failed reset already aborts the transport. Preserve the original cancellation or timeout.
             }

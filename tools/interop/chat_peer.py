@@ -14,6 +14,7 @@ class ChatPeer:
         self.legacy = False
         self.attachments = []
         self.uploads = {}
+        self.waits = set()
 
     def subscribe(self, sid, frame):
         data = json.loads(frame.data)
@@ -21,12 +22,16 @@ class ChatPeer:
         self.side = side = data.get("session_id")
         self.subscription = sid
         if ((side is None and self.quiet) or side in ("missing", "still-missing") or
+                (side == "wait-fresh" and side not in self.waits) or
                 (side == "fresh" and side not in self.sent)):
             self.response(sid, status=404)
         elif side == "denied":
             self.response(sid, status=403)
         else:
             self.response(sid, end=False)
+            if side == "wait-fresh":
+                self.events([("message.assistant", "r", {"display_text": "new"}),
+                             ("task.status", None, {"status": "completed"})])
             if side == "fresh":
                 self.events([("message.assistant", "first", {"display_text": "first"}),
                              ("task.status", None, {"status": "completed"})])
@@ -59,6 +64,9 @@ class ChatPeer:
     def posted(self, sid, data):
         body = json.loads(data)
         assert body.pop("device_id") == "gadget-123456"
+        if body.get("session_id", "").startswith("wait-"):
+            self.wait(sid, body)
+            return
         if "items" in body:
             self.attachment(sid, body)
             return
@@ -123,6 +131,43 @@ class ChatPeer:
                          ("task.status", None, {"status": status})])
         else:
             assert side in ("fresh", "still-missing")
+
+    def wait(self, sid, body):
+        side = body.get("session_id")
+        assert side == self.side and side not in self.waits, body
+        self.waits.add(side)
+        if side == "wait-unknown":
+            return  # No ACK, never resend.
+        if side == "wait-refused":
+            self.response(sid, status=403)
+            return
+        if side == "wait-mismatch":
+            self.response(sid, b'{"message_id":"u","session_id":"main"}')
+            return
+        if side == "wait-image":
+            assert body["items"][0] == {"type": "text", "text": "caption"}
+            assert body["items"][1]["data_base64"] == base64.b64encode(b"PNG").decode()
+        if side == "wait-wav":
+            assert "output_modality" not in body and body["items"][0]["mime_type"] == "audio/wav"
+        ack = json.dumps({"message_id": "u", "session_id": side, "is_thread": True}).encode()
+        if side == "wait-fresh":
+            self.response(sid, ack)
+            return
+        if side == "wait-limit":
+            self.events([("delta.text_append", "r", {"text": "a"})] * 65)
+            return
+        rows = [("message.user", "u", {})]
+        if side not in ("wait-empty", "wait-failed"):
+            rows += [("agent.status", None, {"activity_code": "working", "activity_text": "Thinking",
+                                             "parent_message_id": "u"}),
+                     ("delta.text_append", "r", {"text": "draft"})]
+        if side not in ("wait-closed", "wait-timeout", "wait-empty", "wait-failed"):
+            rows += [("message.assistant", "assistant-msg-r", {"display_text": "corrected"}),
+                     ("message.assistant", "second", {"display_text": "answer"})]
+        if side not in ("wait-closed", "wait-timeout"):
+            rows.append(("task.status", None, {"status": "failed" if side == "wait-failed" else "completed"}))
+        self.events(rows, end=side == "wait-closed")
+        self.response(sid, ack)
 
     def get_history(self, sid, req):
         side = self.side

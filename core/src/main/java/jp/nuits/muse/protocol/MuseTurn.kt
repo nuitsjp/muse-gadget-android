@@ -12,7 +12,17 @@ data class ChatReceipt(
     internal val userIds get() = setOfNotNull(messageId, replyToMessageId)
 }
 
-data class ChatReply(val messageId: String, val text: String, val done: Boolean, val bound: Boolean = false)
+sealed interface TurnEvent
+
+data class AgentStatus(val activityCode: String?, val activityText: String?) : TurnEvent
+data class TaskFinished(val status: String) : TurnEvent
+data class ChatReply(
+    val messageId: String,
+    val text: String,
+    val done: Boolean,
+    val bound: Boolean = false,
+    val streamed: String = "",
+) : TurnEvent
 
 internal fun JSONObject.string(key: String) = (opt(key) as? String)?.takeIf { it.isNotEmpty() }
 private fun JSONArray.objects() = (0 until length()).mapNotNull { optJSONObject(it) }
@@ -23,13 +33,33 @@ private fun JSONObject.finalText(id: String): String? {
     val row = optJSONObject("transcript")?.optJSONArray("messages")?.objects()?.lastOrNull {
         it.string("role") == "assistant" && it.string("id")?.bare() == id
     }
-    return row?.optJSONArray("content")?.objects()?.mapNotNull {
+    if (row == null) return string("content")
+    return row.optJSONArray("content")?.objects()?.mapNotNull {
         if (it.string("type") == "text" && !it.string("recipient")?.trim().equals("commentary", true))
             it.string("text") else null
-    }?.joinToString("\n") ?: string("content")
+    }?.joinToString("\n").orEmpty()
 }
 
-private val controls = Regex("""[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]""")
+internal val controls = Regex("""[\x00-\x08\x0b-\x1f\x7f-\x9f\ud800-\udfff]""")
+
+internal fun ChatReply.applyText(
+    id: String, name: String, p: JSONObject, ready: Boolean, hidden: Boolean, bound: Boolean,
+): ChatReply {
+    val row = name == "message.assistant"
+    val delta = if (name == "delta.text_append" && !hidden) {
+        p.string("text").orEmpty().replace(controls, "")
+    } else ""
+    val streamed = this.streamed + delta
+    val text = when {
+        hidden -> ""
+        name == "delta.text_append" -> this.text + delta
+        row || ready -> p.finalText(id)?.takeIf { ready || it.isNotEmpty() } ?: this.text
+        else -> this.text
+    }.replace(controls, "")
+    if (text.toByteArray().size > 64 * 1024 || streamed.toByteArray().size > 64 * 1024)
+        throw ReplyLimit("Reply exceeds 64 KiB")
+    return copy(text = text, done = ready || done, bound = bound, streamed = streamed)
+}
 
 internal fun caption(text: String): String {
     val marker = "[[hatch_widget:"
@@ -59,6 +89,8 @@ internal fun caption(text: String): String {
     return out.append(text, from, text.length).toString()
 }
 
+private val activityCodes = setOf("working", "responding", "idle", "online", "thinking", "researching",
+    "planning", "listening", "speaking", "processing", "generating", "executing")
 private val terminalStatuses = setOf("completed", "failed", "errored", "cancelled", "canceled")
 
 /** Feed events and acknowledgements in order on one coroutine. */
@@ -66,15 +98,20 @@ class MuseTurn(
     sessionId: String? = null,
     private val ownsChat: Boolean = false,
     private val replayScope: ReplayScope? = null,
+    private val ignoreParentlessForMs: Long = 0,
 ) {
     constructor(receipt: ChatReceipt) : this(receipt.sessionId) { acknowledge(receipt) }
 
-    private var sessionId = sessionId
+    init { require(ignoreParentlessForMs >= 0) }
+    private val opened = System.nanoTime()
+    var sessionId = sessionId
+        private set
     private val userIds = mutableSetOf<String>()
     private val observed = mutableSetOf<ChatId>()
     private val pending = mutableListOf<JSONObject>()
     private var pendingBytes = 0
-    private var acknowledged = false
+    var acknowledged = false
+        private set
     private val followUps = mutableSetOf<String>()
     private val followUpTasks = mutableSetOf<String>()
     private val followUpParents = mutableMapOf<String, String>()
@@ -84,7 +121,10 @@ class MuseTurn(
     private val running = mutableSetOf<String>()
     internal var lastChange = System.nanoTime()
         private set
-    private var busy = false
+    var busy = false
+        private set
+    var activityCode: String? = null
+        private set
     var terminalStatus: String? = null
         private set
     val replies: List<ChatReply> get() = byId.values.toList()
@@ -100,7 +140,7 @@ class MuseTurn(
         acknowledged = false
     }
 
-    fun acknowledge(receipt: ChatReceipt, followUp: Boolean = false) {
+    fun acknowledge(receipt: ChatReceipt, followUp: Boolean = false): List<TurnEvent> {
         require(receipt.userIds.all { it.isNotBlank() && it.length <= 512 })
         if (ownsChat) require(!sessionId.isNullOrBlank() && sessionId == receipt.sessionId && receipt.isThread) {
             "Side chat acknowledgement mismatch"
@@ -116,9 +156,16 @@ class MuseTurn(
         }
         userIds.addAll(receipt.userIds)
         acknowledged = true
-        pending.forEach(::feed)
+        val held = pending.toList()
         pending.clear()
         pendingBytes = 0
+        return held.flatMap(::feed)
+    }
+
+    /** Treat one reply as finished. Both the live id and its canonical row id are accepted. */
+    fun abandonReply(messageId: String) {
+        val key = messageId.bare()
+        byId[key] = requireNotNull(byId[key]) { "Unknown reply" }.copy(done = true)
     }
 
     fun retire() {
@@ -148,23 +195,23 @@ class MuseTurn(
 
     internal fun hasReply(id: String?) = id?.bare() in byId
 
-    fun feed(event: JSONObject) = feed(event, inWindow = false)
+    fun feed(event: JSONObject): List<TurnEvent> = listOfNotNull(feed(event, inWindow = false))
 
-    internal fun feed(event: JSONObject, inWindow: Boolean) {
-        if (event.string("type") != "event") return
-        val payload = event.optJSONObject("payload") ?: return
+    internal fun feed(event: JSONObject, inWindow: Boolean): TurnEvent? {
+        if (event.string("type") != "event") return null
+        val payload = event.optJSONObject("payload") ?: return null
         val session = event.session(payload)
-        if (session != null && sessionId != null && session != sessionId) return
+        if (session != null && sessionId != null && session != sessionId) return null
         if (ownsChat) {
-            if (session == null || session != sessionId) return
+            if (session == null || session != sessionId) return null
+            val ids = chatEventIds(event, payload, parents = true)
             if (replayScope != null) {
-                val own = replayScope.ids(event, payload, parents = false)
-                if (own.any { it in replayScope }) return
-                val ids = replayScope.ids(event, payload, parents = true)
-                if (acknowledged && ids.any { it !in own && it.value !in userIds && it in replayScope }) return
-                observed.addAll(ids)
-                require(observed.size <= 256) { "Too many activity identifiers" }
+                val own = chatEventIds(event, payload, parents = false)
+                if (own.any { it in replayScope }) return null
+                if (acknowledged && ids.any { it !in own && it.value !in userIds && it in replayScope }) return null
             }
+            observed.addAll(ids)
+            require(observed.size <= 256) { "Too many activity identifiers" }
         }
         if (!acknowledged) {
             require(pending.size < 64) { "Too many chat events before acknowledgement" }
@@ -172,20 +219,21 @@ class MuseTurn(
                 .sumOf { payload.string(it)?.toByteArray()?.size ?: 0 }
             require(pendingBytes <= 64 * 1024) { "Pending chat text exceeds 64 KiB" }
             pending.add(event)
-            return
+            return null
         }
-        update(event, payload, history = false, inWindow = inWindow)
+        return update(event, payload, history = false, inWindow = inWindow)
     }
 
-    private fun status(name: String, p: JSONObject, id: String?, parent: String?) {
+    private fun status(name: String, p: JSONObject, id: String?, parent: String?): TurnEvent? {
+        val wasFinished = terminalStatus != null
         val linked = parent in userIds || byId[parent?.bare()]?.bound == true
-        if (!ownsChat && parent != null && !linked) return
-        val status = p.string("status")
+        if (!ownsChat && parent != null && !linked) return null
+        val status = p.opt("status") as? String
         val task = p.string("task_id")
-        if (task != null && task.length > 512) return
+        if (task != null && task.length > 512) return null
         val finished = status in terminalStatuses
         if (name == "task.status") {
-            if (ownsChat && finished && task !in running && !linked && byId[id]?.bound != true) return
+            if (ownsChat && finished && task !in running && !linked && byId[id]?.bound != true) return null
             if (ownsChat && task != null) {
                 if (status == "running" && running.add(task) && followUps.isNotEmpty()) followUpTasks.add(task)
                 if (finished) running.remove(task)
@@ -197,22 +245,30 @@ class MuseTurn(
             }
             if (status != null) terminalStatus = status.takeIf { finished && (!ownsChat || running.isEmpty()) }
         }
-        val activity = p.string("activity_code") ?: status
-        if (activity != null) busy = activity != "idle" && activity != "online" && activity !in terminalStatuses
-        if (name == "task.status" && terminalStatus != null) busy = false
+        val activity = p.opt("activity_code") as? String
+        if (activity != null) {
+            busy = activity !in setOf("", "idle", "online") && activity !in terminalStatuses
+            if (name == "agent.status") activityCode = if (activity in activityCodes) activity else "other"
+        } else if (status != null) busy = status != "" && status != "idle" && !finished
+        if (running.isNotEmpty()) busy = true
+        else if (name == "task.status" && terminalStatus != null) busy = false
         lastChange = System.nanoTime()
+        if (name == "agent.status" && (ownsChat || linked || byId[id]?.bound == true) && terminalStatus == null) {
+            return AgentStatus(activity, (p.opt("activity_text") as? String)?.replace(controls, ""))
+        }
+        return if (!wasFinished) terminalStatus?.let(::TaskFinished) else null
     }
 
-    private fun update(event: JSONObject, p: JSONObject, history: Boolean, inWindow: Boolean = false) {
-        val name = event.string("event") ?: if (history) "message.assistant" else return
+    private fun update(event: JSONObject, p: JSONObject, history: Boolean, inWindow: Boolean = false): TurnEvent? {
+        val name = event.string("event") ?: if (history) "message.assistant" else return null
         val rawId = event.message(p)
         val id = rawId?.bare()
         val parent = p.parent()
         if (!history && name in statuses) return status(name, p, id, parent)
-        if (name !in messages || id.isNullOrEmpty() || p.string("role") == "user") return
-        require(id.length <= 512)
+        if (name !in messages || id.isNullOrEmpty() || p.string("role") == "user") return null
+        if (id.length > 512) throw ReplyLimit("Oversized chat identifier")
         val self = parent?.bare() == id
-        if (!history && self && id !in byId && !ownsChat) return
+        if (!history && self && id !in byId && !ownsChat) return null
         if (!history && !self && parent != null && parent !in userIds && parent.bare() !in byId) {
             if (byId[id]?.bound != true) {
                 byId.remove(id)
@@ -221,10 +277,15 @@ class MuseTurn(
                 ignored.add(id)
                 if (ignored.size > 256) ignored.remove(ignored.first())
             }
-            return
+            return null
         }
-        if (id in ignored) return
-        require(id in byId || byId.size < 32)
+        if (!history && id !in byId && (parent == null || self) && (System.nanoTime() - opened) / 1_000_000 < ignoreParentlessForMs) {
+            ignored.remove(id)
+            ignored.add(id)
+            if (ignored.size > 256) ignored.remove(ignored.first())
+        }
+        if (id in ignored) return null
+        if (id !in byId && byId.size >= 32) throw ReplyLimit("More than 32 replies")
         val previous = byId[id] ?: ChatReply(rawId, "", false)
         val row = name == "message.assistant"
         val bound = history || previous.bound || ownsChat || inWindow || parent in userIds ||
@@ -232,25 +293,19 @@ class MuseTurn(
         if (parent != null && parent in followUps) followUpParents[id] = parent
         if (previous.done && !row) {
             if (bound && !previous.bound) byId[id] = previous.copy(bound = true)
-            return
+            return byId[id]
         }
         val commentary = p.optJSONObject("metadata")?.opt("is_commentary") == true ||
             p.string("recipient")?.trim().equals("commentary", true)
         val ready = name == "delta.message_done" || row && if (history)
             p.string("status") == "completed" && (p.opt("display_text_ready") == true || commentary)
         else p.opt("display_text_ready") != false
-        if (previous.done && !ready) return
+        if (previous.done && !ready) return null
         if (commentary) hidden.add(id) else if (row && ready) hidden.remove(id)
-        val text = when {
-            id in hidden -> ""
-            name == "delta.text_append" -> previous.text + p.string("text").orEmpty()
-            row || ready -> p.finalText(id)?.takeIf { ready || it.isNotEmpty() } ?: previous.text
-            else -> previous.text
-        }.replace(controls, "")
-        require(text.toByteArray().size <= 64 * 1024) { "reply exceeds 64 KiB" }
-        byId[id] = previous.copy(text = text, done = ready, bound = bound)
+        byId[id] = previous.applyText(id, name, p, ready, id in hidden, bound)
         if (ready) followUpParents.remove(id)?.let { followUps.remove(it) }
         lastChange = System.nanoTime()
+        return byId[id]
     }
 
     companion object {

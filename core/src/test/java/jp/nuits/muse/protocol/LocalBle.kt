@@ -5,6 +5,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 internal fun provision(pairing: PairingSession, request: JSONObject): JSONObject {
+    val mode = ProvisioningMode.valueOf(request.getString("mode"))
     val completed = CompletableFuture<Unit>()
     val messages = mutableListOf<JSONObject>()
     var connects = 0
@@ -26,7 +27,8 @@ internal fun provision(pairing: PairingSession, request: JSONObject): JSONObject
         override fun currentSsid(): String? = null
     }
     val controller = BleSetupController(pairing, GadgetIdentity("02:00:00:aa:bb:cc"), "0.1.0", transport, network,
-        wifiSetup = WifiSetup { ssid, password, auth ->
+        mode = mode,
+        wifiSetup = if (mode != ProvisioningMode.CONFIGURE_WIFI) null else WifiSetup { ssid, password, auth ->
             connects++
             ssid == "test network" && password == "synthetic" && auth == "psk"
         },
@@ -36,12 +38,12 @@ internal fun provision(pairing: PairingSession, request: JSONObject): JSONObject
         },
         onComplete = { completed.complete(Unit) })
     try {
-        for (msg in listOf(JSONObject().put("action", "get_device_info"), request)) {
+        for (msg in listOf(JSONObject().put("action", "get_device_info"), request.getJSONObject("envelope"))) {
             BleFraming.encodeChunks(msg.toString().toByteArray()).forEach(controller::onWrite)
         }
         completed.get(5, TimeUnit.SECONDS)
         return JSONObject().put("connects", connects).put("checks", checks).put("saved", saved)
-            .put("tokenOnly", tokenOnly).put("wifi", messages.first().getString("wifi"))
+            .put("tokenOnly", tokenOnly).put("wifi", messages.first().optString("wifi", ""))
             .put("statuses", org.json.JSONArray(messages.drop(1)))
     } finally {
         controller.close()

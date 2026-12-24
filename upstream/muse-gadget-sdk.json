@@ -24,7 +24,8 @@
       "category": "in_scope",
       "kotlinTargets": [
         "media-rtc/src/main/java/jp/nuits/muse/protocol",
-        "media-rtc/src/main/java/jp/nuits/muse/audio"
+        "media-rtc/src/main/java/jp/nuits/muse/audio",
+        "media-rtc/src/main/java/jp/nuits/muse/video"
       ]
     },
     {
@@ -204,7 +205,36 @@
         "esp32/main/error_report.*",
         "esp32/main/noise_control.*",
         "esp32/tests/*chat*",
-        "esp32/tests/*sound*"
+        "esp32/tests/*sound*",
+        "esp32/main/avatar_identity.*",
+        "esp32/main/avatar_request.*",
+        "esp32/main/avatar_sync.*",
+        "esp32/main/avatar_clip_refs.*",
+        "esp32/tests/*avatar_request*",
+        "esp32/tests/*link_identity*",
+        "esp32/components/muse/muse_voice_call_core.*",
+        "esp32/tests/*muse_voice_call*",
+        "esp32/main/guide.md",
+        "esp32/main/avatar_cache.*",
+        "esp32/main/avatar_files.*",
+        "esp32/main/avatar_webp.*",
+        "esp32/main/link_events.*",
+        "esp32/main/link_pairing.*",
+        "esp32/main/pairing_transcript.*",
+        "esp32/main/pairing_signer_policy.*",
+        "esp32/main/noise_tunnel.*",
+        "esp32/main/noise_upgrade.h",
+        "esp32/main/voice_muse_chat.*",
+        "esp32/main/voice_player.*",
+        "esp32/components/muse/muse_link.*",
+        "esp32/components/muse/muse_voice_call.*",
+        "esp32/components/muse/muse_latest_reply.*",
+        "esp32/components/muse/muse_tts.h",
+        "esp32/components/muse/muse_server_hosts.h",
+        "esp32/components/muse/muse_error_report.*",
+        "esp32/tests/*pairing*",
+        "esp32/tests/*noise*",
+        "esp32/tests/*latest_reply*"
       ],
       "category": "review_test",
       "kotlinTargets": [
@@ -222,6 +252,31 @@
         "THIRD_PARTY_NOTICES.md",
         "licenses"
       ]
+    },
+    {
+      "patterns": [
+        "linux/src/musegadget/cli.py",
+        "linux/src/musegadget/network.py",
+        "linux/src/musegadget/terminal_chat*.py",
+        "linux/src/musegadget/doctor.py",
+        "linux/README.md",
+        "linux/AGENTS.md",
+        "linux/tests/test_network*.py",
+        "linux/tests/test_terminal_chat*.py",
+        "linux/tests/test_doctor*.py",
+        "linux/examples/*",
+        "linux/examples/**/*",
+        "linux/tests/test_pebble_ring_bridge.py",
+        "linux/src/musegadget/data/guide.md"
+      ],
+      "category": "review_test",
+      "kotlinTargets": [
+        "core/src/main",
+        "media-rtc/src/main",
+        "wakeword/src/main",
+        "tools/interop"
+      ],
+      "note": "Review user-visible behaviour and CLI defaults separately from Linux process control."
     },
     {
       "patterns": [
@@ -252,27 +307,15 @@
         "protocols/test-vectors/mg_*",
         "linux/src/musegadget/fileops.py",
         "linux/src/musegadget/reaper.py",
-        "linux/src/musegadget/network.py",
-        "linux/src/musegadget/cli.py",
         "linux/src/musegadget/__main__.py",
-        "linux/src/musegadget/terminal_chat*.py",
-        "linux/src/musegadget/doctor.py",
         "linux/src/musegadget/data/*",
         "linux/tests/test_fileops.py",
         "linux/tests/test_reaper.py",
-        "linux/tests/test_network*.py",
-        "linux/tests/test_terminal_chat*.py",
-        "linux/tests/test_doctor*.py",
         "linux/tests/test_install_sh.py",
-        "linux/tests/test_pebble_ring_bridge.py",
         "linux/tests/conftest.py",
         "linux/docs/*",
         "linux/docs/**/*",
-        "linux/examples/*",
-        "linux/examples/**/*",
         "linux/install.sh",
-        "linux/README.md",
-        "linux/AGENTS.md",
         "linux/.gitignore",
         ".github/*",
         ".github/**/*",

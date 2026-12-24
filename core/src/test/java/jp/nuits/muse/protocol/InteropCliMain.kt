@@ -64,6 +64,29 @@ private class Interop {
         }
         val p = request.getJSONObject("payload")
         return when (op) {
+            "local_voice" -> exerciseVoice(p)
+            "wav" -> kotlinx.coroutines.runBlocking {
+                val dir = java.nio.file.Files.createTempDirectory("pcm-interop").toFile()
+                try {
+                    val input = java.io.File(dir, "input.wav").apply { writeBytes(p.bytes("data")) }
+                    val out = java.io.File(dir, "output.wav")
+                    val sizes = mutableListOf<Int>()
+                    check(runCatching { jp.nuits.muse.audio.WavAudio(input, input) }.isFailure)
+                    jp.nuits.muse.audio.WavAudio(input, out).use { wav ->
+                        while (true) {
+                            val frame = wav.nextFrame() ?: break
+                            sizes.add(frame.size)
+                            wav.writePcm(frame)
+                        }
+                        wav.flushPcm()
+                    }
+                    result("output" to out.readBytes().b64(), "sizes" to sizes)
+                } catch (_: IllegalArgumentException) {
+                    result("invalid" to true)
+                } finally {
+                    dir.deleteRecursively()
+                }
+            }
             "local_link" -> exerciseLink(p.getInt("port"))
             "turns" -> {
                 val scope = ReplayScope()
@@ -73,17 +96,45 @@ private class Interop {
                 for (i in 0 until steps.length()) {
                     val step = steps.getJSONObject(i)
                     fun receipt() = ChatReceipt(step.getString("ack"), "side", isThread = true)
+                    var changes = emptyList<TurnEvent>()
                     when (step.getString("op")) {
-                        "open" -> turn = MuseTurn("side", ownsChat = true, replayScope = scope)
-                        "event" -> turn.feed(step.getJSONObject("value"))
-                        "ack" -> turn.acknowledge(receipt(), step.optBoolean("follow_up"))
+                        "open" -> turn = MuseTurn("side", ownsChat = true, replayScope = scope,
+                            ignoreParentlessForMs = step.optLong("ignore"))
+                        "event" -> changes = turn.feed(step.getJSONObject("value"))
+                        "abandon" -> turn.abandonReply(step.getString("message_id"))
+                        "ack" -> changes = turn.acknowledge(receipt(), step.optBoolean("follow_up"))
                         "expect" -> turn.expectFollowUp()
                         "retire" -> turn.retire()
                         "idle" -> scope.observeIdle(step.getJSONObject("value"), "side")
                         "stop" -> scope.retireRequest(receipt())
                     }
-                    snapshots += result("replies" to turn.replies.map { listOf(it.messageId, it.text, it.done, it.bound) },
+                    snapshots += result("replies" to turn.replies.map { listOf(it.messageId, it.text, it.done, it.bound, it.streamed) },
+                        "events" to changes.map {
+                            when (it) {
+                                is ChatReply -> listOf("reply", it.messageId)
+                                is AgentStatus -> listOf("status", it.activityCode, it.activityText)
+                                is TaskFinished -> listOf("finished")
+                            }
+                        },
                         "complete" to turn.complete(), "terminal" to (turn.terminalStatus != null))
+                }
+                result("states" to snapshots)
+            }
+            "live" -> {
+                val users = LiveUsers("chat")
+                val view = LiveReplies("chat")
+                val steps = p.getJSONArray("steps")
+                val snapshots = mutableListOf<JSONObject>()
+                for (i in 0 until steps.length()) {
+                    val step = steps.getJSONObject(i)
+                    val posted = when (step.getString("type")) {
+                        "begin" -> { users.beginSend(); emptyList() }
+                        "finish" -> users.finishSend(step.string("ack")?.let { ChatReceipt(it, "chat", step.string("alias")) })
+                        else -> { view.feed(step); users.feed(step) }
+                    }
+                    snapshots += result("users" to posted, "replies" to view.replies.map {
+                        listOf(it.messageId, it.text, it.streamed, it.done)
+                    })
                 }
                 result("states" to snapshots)
             }
@@ -144,6 +195,35 @@ private class Interop {
             "pairing_client_finished" -> {
                 val gen = pairing.handleClientFinished(JSONObject(pairing.decrypt(p)))
                 result("confirmed" to pairing.encryptStatus("pairing_confirmed", gen))
+            }
+            "linux_service" -> kotlinx.coroutines.runBlocking {
+                var current = 0L
+                val gate = WakeGate({ current }, { 0.0 })
+                val apps = p.getJSONArray("apps")
+                val values = (0 until apps.length()).map { index ->
+                    runCatching { validateAppId(apps.getString(index)) }.getOrNull() ?: JSONObject.NULL
+                }
+                val attempts = p.getJSONArray("attempts")
+                val sent = mutableListOf<Int>()
+                for (i in 0 until attempts.length()) {
+                    val row = attempts.getJSONArray(i)
+                    current = row.getLong(0) * 1000
+                    gate.request(row.getString(1), row.getString(2)) {
+                        sent.add(i)
+                        WakeVmAnswer(row.getInt(3), (row.opt(4) as? Number)?.toDouble())
+                    }
+                }
+                val policy = p.getJSONArray("policy")
+                val backoff = ReconnectDelay()
+                val delays = mutableListOf<Long>()
+                for (index in 0 until policy.length()) {
+                    when (policy.getString(index)) {
+                        "reset" -> { backoff.reset(); continue }
+                        "auth" -> backoff.floor = 15_000
+                    }
+                    delays.add(backoff.take())
+                }
+                result("apps" to values, "sent" to sent, "delays" to delays)
             }
             "vm_select_check" -> {
                 val rows = p.getJSONArray("vms")

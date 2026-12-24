@@ -25,10 +25,18 @@ private val json = NoiseHeader("Content-Type", "application/json")
 private fun encode(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
     .replace("%21", "!").replace("%7E", "~").replace("%27", "'").replace("%28", "(").replace("%29", ")")
 
+internal class ChatRefused(message: String) : IOException(message)
+internal class InvalidChatResponse(message: String) : IOException(message)
+internal class ReplyLimit(message: String) : IllegalArgumentException(message)
+
 private fun Pair<Int, ByteArray>.result(): JSONObject {
-    if (first !in 200..299) throw IOException("Chat request refused: HTTP $first")
-    val body = JSONObject(second.decodeToString())
-    if (body.opt("ok") == false || !body.isNull("error")) throw IOException("Chat request rejected")
+    if (first !in 200..299) throw ChatRefused("Chat request refused: HTTP $first")
+    val body = try {
+        strictObject(second.decodeToString(throwOnInvalidSequence = true))
+    } catch (_: Exception) {
+        throw InvalidChatResponse("Invalid chat response")
+    }
+    if (body.opt("ok") == false || !body.isNull("error")) throw ChatRefused("Chat request rejected")
     return if (body.has("result")) body.getJSONObject("result") else body
 }
 
@@ -41,6 +49,7 @@ private suspend fun LinkSession.postChat(
     device: String?,
     attachment: JSONObject? = null,
 ): ChatReceipt {
+    require(sessionId == null || sessionId.isNotBlank())
     val body = JSONObject().put("message", message).put("device_id", this.device.nodeId)
         .put("session_id", sessionId).put("device", device)
     if (voice != null) body.put("output_modality", if (voice) "voice" else "text")
@@ -53,11 +62,11 @@ private suspend fun LinkSession.postChat(
     val session = ack.string("session_id")
     val isThread = ack.opt("is_thread") == true
     if (sessionId != null && (sessionId != session || !isThread))
-        throw IOException("Side chat acknowledgement mismatch")
+        throw InvalidChatResponse("Side chat acknowledgement mismatch")
     val alias = ack.string("reply_to_message_id")
     val id = ack.string("message_id") ?: alias
     if (id.isNullOrBlank() || id.length > 512 || (alias != null && (alias.isBlank() || alias.length > 512)))
-        throw IOException("Invalid chat acknowledgement")
+        throw InvalidChatResponse("Invalid chat acknowledgement")
     return ChatReceipt(id, session, alias, isThread)
 }
 
@@ -111,7 +120,8 @@ internal class ChatEvents {
         var start = 0
         for (i in 0..bytes.size) {
             if (i != bytes.size && bytes[i] != 10.toByte()) continue
-            require(pending.size() + i - start <= 256 * 1024) { "Chat event exceeds 256 KiB" }
+            if (pending.size() + i - start + (if (i < bytes.size) 1 else 0) > 256 * 1024)
+                throw ReplyLimit("Chat event exceeds 256 KiB")
             pending.write(bytes, start, i - start)
             if (i < bytes.size) finish(accept)
             start = i + 1
@@ -123,10 +133,10 @@ internal class ChatEvents {
         val line = pending.toByteArray()
         pending.reset()
         val event = try {
-            JSONObject(line.decodeToString(throwOnInvalidSequence = true))
+            strictObject(line.decodeToString(throwOnInvalidSequence = true))
         } catch (_: JSONException) {
             return
-        } catch (_: java.nio.charset.CharacterCodingException) {
+        } catch (_: IOException) {
             return
         }
         if (event.string("type") == "event") accept(event)
@@ -134,7 +144,11 @@ internal class ChatEvents {
 }
 
 /** On a shared chat, parentless replies belong to the last message.user until another user speaks. */
-internal class ReplyWindow(private val receipt: ChatReceipt, fresh: Boolean) {
+internal class ReplyWindow(
+    private val receipt: ChatReceipt,
+    fresh: Boolean,
+    private val emit: (TurnEvent) -> Unit = {},
+) {
     val turn = MuseTurn(receipt)
     private var afterNote = fresh
     private var rowSeq = 0L
@@ -163,20 +177,20 @@ internal class ReplyWindow(private val receipt: ChatReceipt, fresh: Boolean) {
         }
         val parent = p.parent()
         if (afterNote || parent in receipt.userIds || turn.hasReply(id) || turn.hasReply(parent))
-            turn.feed(event, inWindow = afterNote)
+            turn.feed(event, inWindow = afterNote)?.let(emit)
     }
 }
 
 /** A missing side chat can be created by posting the first message. Other failures must not send. */
-private suspend fun LinkSession.subscription(sessionId: String?): DuplexNoiseStream? {
+internal suspend fun LinkSession.subscription(sessionId: String?): DuplexNoiseStream? {
     require(sessionId == null || sessionId.isNotBlank())
     val stream = openStreamRequest("POST", "/chat/subscribe", headers(json, NoiseHeader("Accept", "application/x-ndjson")),
-        maxBufferBytes = 1024 * 1024)
+        maxBufferBytes = 1024 * 1024, coalesce = true)
     try {
         stream.sendBody(JSONObject().put("session_id", sessionId).toString().toByteArray(), endBody = true)
-        val status = withTimeout(30_000) { stream.awaitStatus() }
+        val status = withTimeout(60_000) { stream.awaitStatus() }
         if (status in 200..299) return stream
-        if (status != 404 || sessionId == null) throw IOException("Chat subscription refused: HTTP $status")
+        if (status != 404 || sessionId == null) throw ChatRefused("Chat subscription refused: HTTP $status")
     } catch (error: Throwable) {
         stream.close()
         throw error
@@ -229,7 +243,7 @@ suspend fun LinkSession.chat(
     }
 }
 
-private fun MuseTurn.visible() = replies.filter { it.bound }.map { it.copy(text = caption(it.text)) }
+internal fun MuseTurn.visible() = replies.filter { it.bound }.map { it.copy(text = caption(it.text)) }
     .filter { it.text.isNotBlank() }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -305,17 +319,14 @@ private suspend fun LinkSession.awaitReplies(
 suspend fun LinkSession.streamTts(messageId: String, consume: suspend (ByteArray) -> Unit) {
     require(messageId.isNotBlank())
     for (prefix in listOf("/api/voice/tts-stream", "/voice/tts-stream")) {
-        val stream = openStreamRequest("GET", "$prefix?message_id=${encode(messageId)}",
-            headers(NoiseHeader("Accept", "audio/mpeg")), maxBufferBytes = 8 * 1024 * 1024)
-        try {
-            stream.halfClose()
-            val status = withTimeout(30_000) { stream.awaitStatus() }
-            if (status == 404 && prefix.startsWith("/api/")) continue
+        val done = streamHttp("GET", "$prefix?message_id=${encode(messageId)}",
+            headers = listOf(NoiseHeader("Accept", "audio/mpeg")), maxBufferBytes = 8 * 1024 * 1024,
+        ) { status, stream ->
+            if (status == 404 && prefix.startsWith("/api/")) return@streamHttp false
             if (status !in 200..299) throw IOException("TTS request refused: HTTP $status")
-            while (true) consume(withTimeout(30_000) { stream.readChunk() } ?: break)
-            return
-        } finally {
-            stream.close()
+            while (true) consume(stream.readChunk() ?: break)
+            true
         }
+        if (done) return
     }
 }

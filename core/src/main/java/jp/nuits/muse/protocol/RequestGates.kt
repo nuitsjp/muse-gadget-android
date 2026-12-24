@@ -42,10 +42,16 @@ class WakeGate(
             holds.clear()
         }
         next = plannedNext
+        if (vm !in holds && holds.size >= 64) {
+            val current = now()
+            holds.entries.removeIf { it.value.until <= current }
+        }
         val hold = holds.getOrPut(vm) { Hold() }
+        hold.until = 0L
         when (answer.status) {
             401, 403, 404 -> holds[vm] = Hold(deadline(600.0))
             429, 503 -> {
+                if (answer.status == 503 && answer.retryAfterSeconds == null) return@withLock
                 val seconds = answer.retryAfterSeconds?.coerceIn(30.0, 3600.0)
                     ?: (hold.backoff * 2).coerceAtMost(3600.0).also { hold.backoff = it }
                 hold.until = deadline(seconds)

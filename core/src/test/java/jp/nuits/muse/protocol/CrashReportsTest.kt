@@ -50,4 +50,42 @@ class CrashReportsTest {
         store.unpair()
         store.crashReports.sendPending { fail() }
     }
+
+    @Test fun previousServiceNeedsSameBootBeforeReportingUncleanExit() = runBlocking {
+        for (boot in listOf("old", "current", null)) {
+            val store = GadgetStateStore(temp.newFolder())
+            store.saveNewPairing(pairing)
+            store.dir.resolve("error_report.json").writeText(
+                """{"run":"interrupted","boot":"current","count":1,"version":"0.1"}"""
+            )
+            var sent = 0
+            store.crashReports.trackService(boot) {
+                store.crashReports.sendPending {
+                    val report = it.getJSONObject("report")
+                    assertEquals("unclean_exit", report.getString("reason"))
+                    assertEquals(2, report.getInt("consecutive_count"))
+                    assertEquals("0.1", report.getString("version"))
+                    assertFalse(report.has("boot"))
+                    sent++
+                }
+            }
+            assertEquals(if (boot == "current") 1 else 0, sent)
+            store.crashReports.trackService(boot) { store.crashReports.sendPending { fail() } }
+        }
+    }
+
+    @Test fun ownerChangeDuringRunDoesNotReportOldFaultOnNewPairing() = runBlocking {
+        val store = GadgetStateStore(temp.newFolder())
+        store.saveNewPairing(pairing)
+        val reports = store.crashReports
+        runCatching {
+            reports.trackService("boot") {
+                store.saveNewPairing(pairing.copy(pairingId = "new"))
+                error("private")
+            }
+        }
+        reports.sendPending { fail() }
+        runCatching { reports.trackService("boot") { throw kotlinx.coroutines.CancellationException() } }
+        reports.trackService("boot") { reports.sendPending { fail() } }
+    }
 }

@@ -1,28 +1,13 @@
 package jp.nuits.muse.protocol
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.*
+import kotlinx.coroutines.selects.select
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.URLEncoder
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.time.Instant
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.ArrayDeque
 import java.util.Base64
-import java.util.UUID
 import kotlin.math.sqrt
 
 sealed class VoiceCallEvent {
@@ -31,13 +16,21 @@ sealed class VoiceCallEvent {
     data class TranscriptDelta(val responseId: String?, val text: String) : VoiceCallEvent()
     data class TranscriptDone(val responseId: String?, val text: String) : VoiceCallEvent()
     data class AudioLevel(val micRms: Int, val speaking: Boolean) : VoiceCallEvent()
-    data object PlaybackFlushed : VoiceCallEvent()
+    data class ResponseStarted(val responseId: String?) : VoiceCallEvent()
+    data class ResponseDone(val responseId: String?, val status: String?) : VoiceCallEvent()
+    /** Offset is measured in 24 kHz samples for this response. */
+    data class AudioChunk(val responseId: String?, val offset: Long, val pcm: ByteArray) : VoiceCallEvent()
+    data class PlaybackFlushed(val responseIds: List<String?>) : VoiceCallEvent()
     data object InputSuppressed : VoiceCallEvent()
 }
 
 interface VoicePcmSource {
     /** Reads the next 24 kHz mono PCM16LE frame (up to 1920 bytes = 960 samples). Null = EOF. */
     suspend fun nextFrame(): ByteArray?
+    /** Live capture drops gated input. A finite source waits while the gate is closed. */
+    val realtime: Boolean get() = false
+    /** Non-null only after local activation. Its pre-roll never counts as post-wake speech. */
+    val wakePreRollBytes: Int? get() = null
     /** Queued pre-roll / startup backlog bytes, or null if live unqueued capture. */
     fun backlogBytes(): Int? = null
 }
@@ -68,7 +61,8 @@ class ReplyGate {
         fun identifier(value: Any?): String? {
             val s = value as? String ?: return null
             if (s.isEmpty() || '\u0000' in s) return null
-            return if (s.toByteArray(Charsets.UTF_8).size <= 128) s else null
+            return if (s.length <= 128 && Charsets.UTF_8.newEncoder().canEncode(s) &&
+                s.encodeToByteArray().size <= 128) s else null
         }
 
         fun providerId(event: JSONObject): String? {
@@ -238,13 +232,28 @@ class ReplyGate {
 class RealtimeVoiceCall(
     private val session: LinkSession,
     private val deviceId: String,
-    private val silenceTimer: CallSilenceTimer,
-    private val screen: Boolean = true,
+    private val silenceTimer: CallSilenceTimer? = null,
+    threadId: String? = null,
+    private val screen: Boolean = false,
     private val halfDuplex: Boolean = true,
-    private val overallTimeoutSec: Double = 300.0,
-    private val onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
+    micThreshold: Int = 0,
+    idleTimeoutSec: Double = 45.0,
+    overallTimeoutSec: Double = 300.0,
+    readyTimeoutSec: Double = 35.0,
+    cleanupTimeoutSec: Double = 10.0,
+    speechTimeoutSec: Double? = null,
+    speechAfterBytes: Long = 0,
+    collectMicStats: Boolean = false,
+    private val device: String? = null,
+    private val timezone: String? = null,
+    onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
     private val onEvent: (VoiceCallEvent) -> Unit = {},
 ) {
+    init {
+        require(device == null || device.matches(Regex("[a-z0-9-]{1,31}"))) { "Invalid device" }
+        require(timezone == null || timezone.matches(Regex("[A-Za-z0-9_+/-]{1,63}"))) { "Invalid timezone" }
+    }
+
     companion object {
         const val SAMPLE_RATE = 24000
         const val FRAME_SAMPLES = 960
@@ -253,10 +262,7 @@ class RealtimeVoiceCall(
         const val CATCH_UP_RATE = 3.0
         const val MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * 4
         const val MAX_PLAYBACK_BYTES = SAMPLE_RATE * 2 * 5
-        const val SETTLE_MS = 250L
-
-        private val ISO_MS_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
-            .withZone(ZoneOffset.UTC)
+        const val SETTLE_MS = 200L
 
         fun pcmRms(pcm: ByteArray): Int {
             if (pcm.size < 2) return 0
@@ -271,625 +277,300 @@ class RealtimeVoiceCall(
         }
 
         fun extractAudioFromEvent(event: JSONObject): ByteArray? {
-            val kind = event.optString("type", "")
-            val encoded: String = when (kind) {
+            val encoded = when (event.opt("type")) {
                 "continuous_audio_video.delta" -> {
-                    val audio = event.optJSONObject("audio_delta") ?: return null
-                    val fmt = audio.optJSONObject("format")
-                    if (fmt != null) {
-                        val t = fmt.optString("type", "")
-                        if (t.isNotEmpty() && t != "audio/pcm") throw IllegalArgumentException("Unsupported audio format")
-                        if (fmt.optInt("rate", SAMPLE_RATE) != SAMPLE_RATE) throw IllegalArgumentException("Expected 24 kHz")
+                    if (event.isNull("audio_delta")) return null
+                    val audio = requireNotNull(event.optJSONObject("audio_delta")) { "Invalid audio delta" }
+                    if (!audio.isNull("format")) {
+                        val format = requireNotNull(audio.optJSONObject("format")) { "Invalid audio format" }
+                        val type = if (format.has("type")) format.opt("type") else ""
+                        require((type == "" || type == "audio/pcm") && (format.opt("rate") as? Number)?.toDouble() == 24000.0) {
+                            "Expected PCM16LE mono 24 kHz"
+                        }
                     }
-                    if (audio.optInt("num_channels", 1) != 1) throw IllegalArgumentException("Expected mono")
-                    audio.optString("audio_frames", "")
+                    require(!audio.has("num_channels") || (audio.opt("num_channels") as? Number)?.toDouble() == 1.0) { "Expected mono" }
+                    audio.opt("audio_frames")
                 }
-                "response.output_audio.delta", "response.audio.delta" -> event.optString("delta", "")
+                "response.output_audio.delta", "response.audio.delta" -> event.opt("delta")
                 else -> return null
             }
-            if (encoded.isEmpty()) return null
+            require(encoded is String && encoded.length <= (MAX_AUDIO_BYTES + 2) / 3 * 4 && encoded.length % 4 == 0) {
+                "Invalid or oversized audio delta"
+            }
             val pcm = Base64.getDecoder().decode(encoded)
             require(pcm.size % 2 == 0 && pcm.size <= MAX_AUDIO_BYTES) { "Invalid PCM16 length" }
             return pcm
         }
     }
 
-    val callId: String = UUID.randomUUID().toString()
-    private val startedAt: Instant = Instant.now()
+    private val admission = CallAdmission(session, threadId, cleanupTimeoutSec, onRemoteCleanupFailed)
+    private val idleMs = timeoutMs(idleTimeoutSec)
+    private val overallMs = timeoutMs(overallTimeoutSec)
+    private val readyMs = timeoutMs(readyTimeoutSec)
+    private val mic = MicInput(micThreshold, collectMicStats, speechTimeoutSec, speechAfterBytes)
+    private val turns = VoiceTurns(onEvent)
     private val ready = CompletableDeferred<Unit>()
-    private val stopRequested = CompletableDeferred<String>()
-    private val replyGate = ReplyGate()
-    private val lock = Any()
+    private val stop = CompletableDeferred<String>()
+    private lateinit var playback: VoicePlayback
+    @Volatile private var ended = false
 
-    private var stream: DuplexNoiseStream? = null
-    private var admissionSent = false
-
-    @Volatile
-    private var remoteEnded = false
-
-    @Volatile
-    private var heldByServer = false
-
-    @Volatile
-    private var micEpoch = 0
-
-    @Volatile
-    private var playingUntilMs = 0L
-
-    @Volatile
-    private var fatalStreamError: Throwable? = null
-
-    private val activeTurns = LinkedHashMap<String, String>()
-    private val settledTurns = LinkedHashMap<String, String>()
-    private var latestResponseId: String? = null
-    private var working = false
-
-    private data class QueuedFrame(val pcm: ByteArray, val audible: Boolean)
-    private val playbackQueue = ArrayDeque<QueuedFrame>()
-    private var playbackBytes = 0
-    private var audibleFrames = 0
-
-    private sealed class HeldItem {
-        data class Audio(val pcm: ByteArray) : HeldItem()
-        data class Event(val ev: VoiceCallEvent) : HeldItem()
-    }
-    private val waitingItems = mutableListOf<HeldItem>()
-    private var waitingBytes = 0
-
-    private lateinit var sinkRef: VoicePcmSink
-
-    private class InputGatedException : Exception()
+    val callId get() = admission.id
+    val admissionSent get() = admission.sent
+    val threadId get() = admission.threadId
+    val sessionId get() = admission.sessionId
+    val endCallAcknowledged get() = admission.acknowledged
+    val mediaDrainIncomplete get() = admission.drainIncomplete
+    val cleanupError get() = admission.cleanupError
+    val cleanupCancelled get() = admission.cleanupCancelled
+    val micStats get() = mic.stats
+    val held get() = ::playback.isInitialized && synchronized(playback) { playback.held }
+    var advisoryErrorCount = 0
+        private set
+    var reason: String? = null
+        private set
 
     fun requestHangup(reason: String = "user_hangup") {
-        stopRequested.complete(reason)
+        stop.complete(reason)
     }
 
     suspend fun bargeIn() {
-        val openResp: String?
-        synchronized(lock) {
-            openResp = replyGate.openResponse
-            replyGate.interrupt(null)
-            applyReplyFlushLocked()
+        if (!::playback.isInitialized) return
+        val response: String?
+        val failure: Throwable?
+        synchronized(playback) {
+            response = playback.response
+            failure = runCatching { playback.interrupt() }.exceptionOrNull()
         }
-        if (openResp != null && !remoteEnded) {
-            try {
-                withTimeout(1000L) {
-                    sendEvent(JSONObject().put("type", "response.cancel").put("response_id", openResp))
-                }
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    suspend fun run(source: VoicePcmSource, sink: VoicePcmSink): String {
-        sinkRef = sink
-        val startedMonoMs = System.currentTimeMillis()
-        var endReason = "remote_end"
-
         try {
-            coroutineScope {
-                val recvJob = launch { receiveLoop() }
-                val inputJob = launch { inputLoop(source) }
-                val playJob = launch { playLoop() }
-                val watchdogJob = launch { watchdogLoop(startedMonoMs) }
-
-                endReason = stopRequested.await()
-                remoteEnded = true
-                recvJob.cancel()
-                inputJob.cancel()
-                playJob.cancel()
-                watchdogJob.cancel()
-                withTimeoutOrNull(400L) {
-                    recvJob.join()
-                    inputJob.join()
-                    playJob.join()
-                    watchdogJob.join()
-                }
+            if (response != null && !ended) {
+                try {
+                    withTimeoutOrNull(1_000) {
+                        send(JSONObject().put("type", "response.cancel").put("response_id", response))
+                    }
+                } catch (_: IOException) { /* Cancelling remote work is best effort. */ }
             }
-            fatalStreamError?.let { throw it }
-        } catch (e: CancellationException) {
-            remoteEnded = true
-            throw e
         } finally {
-            remoteEnded = true
-            withContext(NonCancellable) {
-                flushAllPlayback()
-                cleanupRemoteCall()
-            }
+            if (failure != null && (ended || !stop.completeExceptionally(failure))) throw failure
         }
-        return endReason
     }
 
-    private suspend fun startStream() {
-        val encodedId = URLEncoder.encode(callId, "UTF-8")
-        val s = session.openStreamRequest(
-            "POST",
-            "/voice/realtime?call_id=$encodedId",
+    suspend fun run(source: VoicePcmSource, sink: VoicePcmSink, realtimeInput: Boolean = source.realtime): String {
+        var workers: Job? = null
+        return admission.runOnce(release = {
+            ended = true
+            workers?.cancel()
+            val joined = withTimeoutOrNull(minOf(1_000, admission.timeout)) { workers?.join(); true }
+            if (::playback.isInitialized) synchronized(playback) { playback.flush() }
+            if (joined == null) throw SocketTimeoutException("Voice worker shutdown timed out")
+        }) {
+            val started = monotonicMs()
+            source.wakePreRollBytes?.let(mic::armWake)
+            playback = VoicePlayback(sink, halfDuplex, onEvent)
+            if (stop.isCompleted) return@runOnce stop.await()
+            // A suspended capture finalizer cannot delay explicit end-call past the join bound.
+            val owner = SupervisorJob()
+            workers = owner
+            val scope = CoroutineScope(currentCoroutineContext() + owner)
+            val receiver = scope.async { receive() }
+            val input = scope.async { input(source, realtimeInput) }
+            val output = scope.async { play() }
+            val watchdog = scope.async { watchdog(started) }
+            select<String> {
+                input.onAwait { it }
+                output.onAwait { it }
+                receiver.onAwait { it }
+                watchdog.onAwait { it }
+                stop.onAwait { it }
+            }.also { reason = it }
+        }
+    }
+
+    private suspend fun send(event: JSONObject, check: (() -> Unit)? = null) {
+        val stream = admission.stream ?: throw IOException("Voice stream not open")
+        stream.sendBody((event.toString() + "\n").encodeToByteArray(), beforeEncryptCheck = check)
+    }
+
+    private suspend fun receive(): String {
+        val stream = session.openStreamRequest(
+            "POST", "/voice/realtime?call_id=$callId",
             headers = listOf(NoiseHeader("Content-Type", "application/x-ndjson; charset=utf-8")),
         )
-        stream = s
-        val startRecord = JSONObject()
+        admission.stream = stream
+        val start = JSONObject()
             .put("type", "hatch.voice.call.start")
             .put("call_id", callId)
             .put("device_id", deviceId)
             .put("call_media_type", "audio")
             .put("proactive_greeting_enabled", false)
-            .apply {
-                if (!screen) put("screen", false)
-            }
-        admissionSent = true
-        sendEvent(startRecord)
-        sendEvent(JSONObject().put("type", "hatch.voice.capability.offer").put("end_call_stop", 1))
-        s.waitResponse()
-    }
-
-    private suspend fun sendEvent(event: JSONObject, isMicInput: Boolean = false) {
-        val s = stream ?: throw IOException("Voice stream not open")
-        val bytes = (event.toString() + "\n").toByteArray(Charsets.UTF_8)
-        val epochSnap = micEpoch
-        val checkFn: (() -> Unit)? = if (isMicInput) {
-            {
-                if (isMicGated() || epochSnap != micEpoch) {
-                    throw InputGatedException()
-                }
-            }
-        } else {
-            null
+        threadId?.let { start.put("thread_id", it) }
+        device?.let { start.put("device", it) }
+        timezone?.let { start.put("timezone", it) }
+        if (!screen) start.put("screen", false)
+        admission.sent = true
+        send(start)
+        send(JSONObject().put("type", "hatch.voice.capability.offer").put("end_call_stop", 1))
+        stream.waitResponse()
+        var result = "remote_end"
+        stream.readNdjson { event ->
+            val keep = synchronized(playback) { handle(event) }
+            if (!keep) result = "remote_stop"
+            keep
         }
-        s.sendBody(bytes, endBody = false, beforeEncryptCheck = checkFn)
+        if (!ready.isCompleted) throw IOException("Voice stream ended before readiness")
+        ended = true
+        playback.drain()
+        return result
     }
 
-    private fun isMicGated(): Boolean {
-        if (remoteEnded || heldByServer) return true
-        if (!halfDuplex) return false
-        val hasQueuedAudible = synchronized(lock) { audibleFrames > 0 }
-        val sinkActive = sinkRef.queuedBytes > 0
-        return hasQueuedAudible || sinkActive || System.currentTimeMillis() < playingUntilMs
-    }
-
-    private suspend fun receiveLoop() {
-        try {
-            startStream()
-            val s = stream ?: return
-            val lineBuf = ByteArrayOutputStream()
-            while (true) {
-                val chunk = s.readChunk() ?: break
-                var offset = 0
-                while (offset < chunk.size) {
-                    val nl = chunk.indexOf('\n'.code.toByte(), offset)
-                    val end = if (nl < 0) chunk.size else nl + 1
-                    if (lineBuf.size() + (end - offset) > 1024 * 1024) {
-                        throw IOException("NDJSON line exceeded 1 MiB")
-                    }
-                    lineBuf.write(chunk, offset, end - offset)
-                    offset = end
-                    if (nl >= 0) {
-                        val line = String(lineBuf.toByteArray(), Charsets.UTF_8).trim()
-                        lineBuf.reset()
-                        if (line.isNotEmpty()) {
-                            handleNdjsonEvent(JSONObject(line))
-                        }
-                    }
-                }
-            }
-            if (!ready.isCompleted) {
-                throw IOException("Voice stream ended before readiness")
-            }
-            drainPlayback()
-            stopRequested.complete("remote_end")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            fatalStreamError = e
-            if (!ready.isCompleted) ready.completeExceptionally(e)
-            stopRequested.complete("error:${e.message ?: e.javaClass.simpleName}")
-        }
-    }
-
-    private fun ByteArray.indexOf(target: Byte, fromIndex: Int): Int {
-        for (i in fromIndex until size) {
-            if (this[i] == target) return i
-        }
-        return -1
-    }
-
-    private suspend fun handleNdjsonEvent(event: JSONObject) {
-        val kind = event.optString("type", "")
+    private fun handle(event: JSONObject): Boolean {
+        val kind = event.opt("type") as? String ?: throw IOException("Voice event has no type")
         when (kind) {
             "error" -> {
-                val code = event.optJSONObject("error")?.optString("code", "")
-                if (!ready.isCompleted || code == "session_dead") {
-                    throw IOException("Voice session failed")
-                }
-                return
+                val error = requireNotNull(event.optJSONObject("error")) { "Invalid voice error event" }
+                if (!ready.isCompleted || error.opt("code") == "session_dead") throw IOException("Voice session failed")
+                advisoryErrorCount++
+                return true
             }
             "hatch.voice.session" -> {
-                if (ready.isCompleted || event.optString("call_id", "") != callId) {
-                    throw IOException("Mismatched voice call identity")
-                }
-                val sid = event.optString("session_id", "").trim()
-                if (sid.isEmpty()) throw IOException("Missing voice session_id")
+                admission.confirm(event)
+                playback.active()
                 ready.complete(Unit)
                 onEvent(VoiceCallEvent.Ready)
             }
             "hatch.voice.switch_input_hold" -> {
-                val h = event.optBoolean("held", false)
-                if (heldByServer != h) micEpoch += 1
-                heldByServer = h
+                val held = event.opt("held") as? Boolean ?: throw IOException("Invalid input hold event")
+                playback.hold(held)
             }
             "input_audio_buffer.speech_started" -> {
-                silenceTimer.speech()
+                playback.active()
+                silenceTimer?.speech()
             }
             "conversation.item.added" -> {
                 val item = event.optJSONObject("item")
-                val ctrlId = item?.optString("call_id", "") ?: ""
-                if (item != null &&
-                    item.optString("type", "") == "session_control" &&
-                    ctrlId.length in 1..128 &&
-                    item.optString("name", "").trim().lowercase() == "stop"
-                ) {
-                    drainPlayback()
-                    stopRequested.complete("remote_stop")
-                    return
+                val control = item?.opt("call_id") as? String
+                if (control != null && control.codePointCount(0, control.length) in 1..128 &&
+                    item.opt("type") == "session_control" && item.optString("name").trim().equals("stop", true)) {
+                    require(ready.isCompleted) { "Stop received before voice readiness" }
+                    return false
                 }
             }
-            "hatch.voice.turn_started" -> {
-                val subId = ReplyGate.identifier(event.opt("submission_message_id"))
-                val itemId = ReplyGate.identifier(event.opt("item_id"))
-                if (subId != null && itemId != null) {
-                    silenceTimer.speech()
-                    synchronized(lock) {
-                        if (subId !in activeTurns && subId !in settledTurns) {
-                            activeTurns[subId] = itemId
-                        }
-                        updateWorkingLocked(workingNow = true)
-                    }
+            "hatch.voice.turn_started", "hatch.voice.turn_settled" -> {
+                if (turns.turn(event)) {
+                    playback.active()
+                    if (kind == "hatch.voice.turn_started") silenceTimer?.speech()
                 }
             }
-            "hatch.voice.turn_settled" -> {
-                val msgId = ReplyGate.identifier(event.opt("response_message_id"))
-                val pending = event.optInt("async_handoffs_pending", 0)
-                synchronized(lock) {
-                    if (msgId != null) {
-                        val itemId = activeTurns[msgId]
-                        if (itemId != null) {
-                            val toSettle = mutableListOf<String>()
-                            for ((k, it) in activeTurns) {
-                                if (it == itemId) toSettle.add(k)
-                                if (k == msgId) break
-                            }
-                            for (k in toSettle) {
-                                settledTurns[k] = activeTurns.remove(k)!!
-                            }
-                        }
-                    } else if (pending == 0) {
-                        activeTurns.clear()
-                    }
-                    updateWorkingLocked(workingNow = pending == 0 && activeTurns.isNotEmpty())
-                }
-            }
-            "response.created" -> {
-                latestResponseId = ReplyGate.identifier(event.optJSONObject("response")?.opt("id"))
-            }
-            "response.done", "response.completed" -> {
-                synchronized(lock) {
-                    if (activeTurns.isEmpty()) updateWorkingLocked(false)
-                }
+            "response.created", "response.done", "response.completed" -> {
+                playback.active()
+                turns.response(kind, event.optJSONObject("response"))
             }
             "response.output_audio_transcript.delta" -> {
-                val delta = event.optString("delta", "")
-                if (delta.isNotEmpty()) {
-                    handleWords(VoiceCallEvent.TranscriptDelta(latestResponseId, delta))
-                }
+                val text = event.opt("delta") as? String
+                if (!text.isNullOrEmpty()) playback.words(VoiceCallEvent.TranscriptDelta(turns.latestResponseId, text), text)
             }
             "response.output_audio_transcript.done" -> {
-                if (event.has("transcript")) {
-                    handleWords(VoiceCallEvent.TranscriptDone(latestResponseId, event.optString("transcript", "")))
-                }
+                val text = event.opt("transcript") as? String
+                if (text != null) playback.words(VoiceCallEvent.TranscriptDone(turns.latestResponseId, text), text)
             }
         }
-
-        var suppressed = false
-        val toEmit = mutableListOf<VoiceCallEvent>()
-        synchronized(lock) {
-            val wasHolding = replyGate.holding
-            val prevItem = replyGate.item
-            replyGate.onEvent(event)
-            applyReplyFlushLocked()
-            if (wasHolding && !replyGate.holding) {
-                if (replyGate.confirmed && waitingItems.isNotEmpty()) {
-                    for (h in waitingItems) {
-                        when (h) {
-                            is HeldItem.Audio -> queuePcmLocked(h.pcm)
-                            is HeldItem.Event -> toEmit.add(h.ev)
-                        }
-                    }
-                }
-                waitingItems.clear()
-                waitingBytes = 0
-            }
-            if (kind == "hatch.voice.input_suppressed" && prevItem != null && replyGate.item == null) {
-                suppressed = true
-            }
-        }
-        for (ev in toEmit) onEvent(ev)
-        if (suppressed) onEvent(VoiceCallEvent.InputSuppressed)
-
+        playback.event(event)
         val pcm = extractAudioFromEvent(event)
-        if (pcm != null && pcm.isNotEmpty()) {
-            val allZero = pcm.all { it == 0.toByte() }
-            synchronized(lock) {
-                if (allZero && playbackBytes == 0 && waitingBytes == 0) {
-                    if (ready.isCompleted) {
-                        replyGate.audioVerdict(event)
-                        applyReplyFlushLocked()
-                    }
-                    return
-                }
-                val verdict = replyGate.audioVerdict(event)
-                applyReplyFlushLocked()
-                when (verdict) {
-                    ReplyGate.VERDICT_DROP -> Unit
-                    ReplyGate.VERDICT_HOLD -> {
-                        if (waitingBytes + pcm.size <= MAX_PLAYBACK_BYTES) {
-                            waitingItems.add(HeldItem.Audio(pcm))
-                            waitingBytes += pcm.size
-                        }
-                    }
-                    else -> queuePcmLocked(pcm)
-                }
-            }
-        }
+        if (pcm != null && pcm.isNotEmpty()) playback.audio(event, pcm, ready.isCompleted, turns.latestResponseId)
+        return true
     }
 
-    private fun updateWorkingLocked(workingNow: Boolean) {
-        if (working != workingNow) {
-            working = workingNow
-            onEvent(VoiceCallEvent.WorkingChanged(workingNow))
-        }
-    }
+    private class Gated : Exception()
 
-    private fun handleWords(ev: VoiceCallEvent) {
-        var emitNow = false
-        synchronized(lock) {
-            when (replyGate.wordsVerdict()) {
-                ReplyGate.VERDICT_HOLD -> waitingItems.add(HeldItem.Event(ev))
-                ReplyGate.VERDICT_PLAY -> emitNow = true
-                else -> Unit
-            }
-        }
-        if (emitNow) onEvent(ev)
-    }
-
-    private fun queuePcmLocked(pcm: ByteArray) {
-        if (playbackBytes + pcm.size > MAX_PLAYBACK_BYTES) return
-        var offset = 0
-        while (offset < pcm.size) {
-            val end = minOf(offset + FRAME_BYTES, pcm.size)
-            val part = pcm.copyOfRange(offset, end)
-            val audible = pcmRms(part) >= 300
-            playbackQueue.addLast(QueuedFrame(part, audible))
-            if (audible) {
-                audibleFrames += 1
-                if (halfDuplex) micEpoch += 1
-            }
-            offset = end
-        }
-        playbackBytes += pcm.size
-    }
-
-    private fun applyReplyFlushLocked() {
-        val (flushPlay, flushWait) = replyGate.takeFlush()
-        if (flushPlay) {
-            flushAllPlaybackLocked()
-        } else if (flushWait) {
-            waitingItems.clear()
-            waitingBytes = 0
-        }
-    }
-
-    private fun flushAllPlayback() {
-        var flushed = false
-        synchronized(lock) {
-            flushed = playbackQueue.isNotEmpty() || sinkRef.queuedBytes > 0
-            flushAllPlaybackLocked()
-        }
-        if (flushed) onEvent(VoiceCallEvent.PlaybackFlushed)
-    }
-
-    private fun flushAllPlaybackLocked() {
-        waitingItems.clear()
-        waitingBytes = 0
-        playbackQueue.clear()
-        playbackBytes = 0
-        audibleFrames = 0
-        playingUntilMs = 0L
-        try {
-            sinkRef.flushPcm()
-        } catch (_: Exception) {
-        }
-    }
-
-    private suspend fun drainPlayback() {
-        remoteEnded = true
-        val deadline = System.currentTimeMillis() + 5200L
-        while (System.currentTimeMillis() < deadline) {
-            val hasWork = synchronized(lock) { playbackQueue.isNotEmpty() } ||
-                sinkRef.queuedBytes > 0 ||
-                System.currentTimeMillis() < playingUntilMs
-            if (!hasWork) break
-            delay(FRAME_MS)
-        }
-    }
-
-    private fun isSpeakingOrResponseOpen(): Boolean {
-        val hasOpenOrQueued = synchronized(lock) {
-            audibleFrames > 0 || replyGate.openResponse != null
-        }
-        return hasOpenOrQueued || sinkRef.queuedBytes > 0 || System.currentTimeMillis() < playingUntilMs
-    }
-
-    private suspend fun inputLoop(source: VoicePcmSource) {
+    private suspend fun input(source: VoicePcmSource, realtime: Boolean): Nothing {
         ready.await()
+        val live = realtime && source.backlogBytes() == null
         val activity = SpeechActivity(FRAME_MS)
-        var nextSendMs = System.currentTimeMillis()
+        var next = monotonicMs()
+        var position = 0L
         var eof = false
-
-        while (!remoteEnded) {
-            val rawFrame = if (!eof) {
-                val f = source.nextFrame()
-                if (f == null) {
-                    eof = true
-                    ByteArray(FRAME_BYTES)
-                } else {
-                    f
-                }
-            } else {
-                ByteArray(FRAME_BYTES)
-            }
-
-            if (!eof && isMicGated()) {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            if (ended) awaitCancellation()
+            val raw = if (eof) null else source.nextFrame()
+            eof = raw == null
+            val bytes = raw ?: ByteArray(FRAME_BYTES)
+            require(bytes.size in 2..FRAME_BYTES && bytes.size % 2 == 0) { "Expected 1-960 PCM16LE samples" }
+            val start = position
+            if (!eof) position += bytes.size
+            if (realtime && !eof && synchronized(playback) { playback.gated }) {
                 activity.reset()
                 onEvent(VoiceCallEvent.AudioLevel(0, speaking = true))
+                yield()
                 continue
             }
-            while (isMicGated() && !remoteEnded) {
-                activity.reset()
-                delay(FRAME_MS)
+            while (ended || synchronized(playback) { playback.gated }) delay(FRAME_MS)
+            val epoch = synchronized(playback) { playback.epoch }
+            val frame = mic.prepare(bytes, eof, monotonicMs())
+            synchronized(playback) {
+                if (frame.active) playback.active()
+                onEvent(VoiceCallEvent.AudioLevel(frame.rms, playback.speaking))
             }
-            if (remoteEnded) break
-
-            val epochSnap = micEpoch
-            val rms = pcmRms(rawFrame)
-            onEvent(VoiceCallEvent.AudioLevel(rms, speaking = isSpeakingOrResponseOpen()))
-
-            if (activity.update(rms)) silenceTimer.speech()
-
-            val backlog = source.backlogBytes()
-            if (eof || backlog != null) {
-                val sleepMs = nextSendMs - System.currentTimeMillis()
-                if (sleepMs > 0) delay(sleepMs)
-            }
-            if (epochSnap != micEpoch || isMicGated()) continue
-
+            if (activity.update(frame.rms)) silenceTimer?.speech()
+            if (eof || !live) delay(next - monotonicMs())
+            yield()
+            if (ended || synchronized(playback) { epoch != playback.epoch || playback.gated }) continue
+            var started = 0L
             try {
-                val event = JSONObject()
+                send(JSONObject()
                     .put("type", "input_audio_buffer.append")
-                    .put("audio", Base64.getEncoder().encodeToString(rawFrame))
-                    .put("send_timestamp_ms", System.currentTimeMillis())
-                sendEvent(event, isMicInput = true)
-            } catch (_: InputGatedException) {
-                continue
-            }
-
-            val durMs = (rawFrame.size * 1000L) / (SAMPLE_RATE * 2)
-            nextSendMs = if (backlog != null) {
-                val step = if (backlog > FRAME_BYTES) (durMs / CATCH_UP_RATE).toLong() else durMs
-                maxOf(nextSendMs + step, System.currentTimeMillis() - durMs)
-            } else {
-                System.currentTimeMillis() + durMs
-            }
-        }
-    }
-
-    private suspend fun playLoop() {
-        var reportedSpeaking = false
-        while (!remoteEnded || synchronized(lock) { playbackQueue.isNotEmpty() }) {
-            val next = synchronized(lock) { playbackQueue.peekFirst() }
-            if (next == null) {
-                val now = System.currentTimeMillis()
-                val stillSpeaking = isSpeakingOrResponseOpen()
-                if (reportedSpeaking && !stillSpeaking) {
-                    reportedSpeaking = false
-                    onEvent(VoiceCallEvent.AudioLevel(0, speaking = false))
-                }
-                delay(10L)
-                continue
-            }
-            if (sinkRef.queuedBytes + next.pcm.size > sinkRef.queueCapacityBytes) {
-                delay(10L)
-                continue
-            }
-            synchronized(lock) {
-                val removed = playbackQueue.pollFirst() ?: return@synchronized
-                playbackBytes -= removed.pcm.size
-                if (removed.audible) audibleFrames -= 1
-            }
-            val pendingBytes = sinkRef.writePcm(next.pcm)
-            val now = System.currentTimeMillis()
-            val heldMs = (pendingBytes * 1000L) / (SAMPLE_RATE * 2)
-            if (next.audible) {
-                playingUntilMs = maxOf(playingUntilMs, now + heldMs + SETTLE_MS)
-                reportedSpeaking = true
-                onEvent(VoiceCallEvent.AudioLevel(0, speaking = true))
-            }
-        }
-    }
-
-    private suspend fun watchdogLoop(startedMonoMs: Long) {
-        val readyDeadlineMs = startedMonoMs + 35_000L
-        val overallMs = (overallTimeoutSec * 1000).toLong()
-        while (!remoteEnded) {
-            val now = System.currentTimeMillis()
-            if (now - startedMonoMs >= overallMs) {
-                stopRequested.complete("overall_timeout")
-                return
-            }
-            if (!ready.isCompleted && now >= readyDeadlineMs) {
-                stopRequested.complete("ready_timeout")
-                return
-            }
-            val thinking = synchronized(lock) { working || activeTurns.isNotEmpty() }
-            if (ready.isCompleted && silenceTimer.expired(thinking || heldByServer || isSpeakingOrResponseOpen())) {
-                stopRequested.complete("idle_timeout")
-                return
-            }
-            delay(100L)
-        }
-    }
-
-    private suspend fun cleanupRemoteCall() {
-        var bodyBytes: ByteArray? = null
-        var acknowledged = false
-        try {
-            withTimeout(6_000L) {
-                if (admissionSent) {
-                    val endedAt = maxOf(Instant.now(), startedAt.plusMillis(1))
-                    bodyBytes = JSONObject()
-                        .put("call_id", callId)
-                        .put("call_started_at", ISO_MS_FMT.format(startedAt))
-                        .put("call_ended_at", ISO_MS_FMT.format(endedAt))
-                        .toString()
-                        .toByteArray(Charsets.UTF_8)
-                    try {
-                        if (session.isReadyAndOpen) {
-                            val (status, resp) = session.request(
-                                "POST",
-                                "/voice/end-call",
-                                body = bodyBytes!!,
-                                headers = listOf(NoiseHeader("Content-Type", "application/json")),
-                                timeoutMs = 4_500L,
-                            )
-                            if (status in 200..299) {
-                                val json = runCatching { JSONObject(String(resp, Charsets.UTF_8)) }.getOrNull()
-                                val res = json?.optJSONObject("result")
-                                if (json?.optBoolean("ok", false) == true && res?.optBoolean("ok", false) == true) {
-                                    acknowledged = true
-                                }
-                            }
-                        }
-                    } catch (_: Exception) {
+                    .put("audio", Base64.getEncoder().encodeToString(frame.pcm))
+                    .put("send_timestamp_ms", System.currentTimeMillis())) {
+                    synchronized(playback) {
+                        if (ended || epoch != playback.epoch || playback.gated) throw Gated()
+                        started = monotonicMs()
                     }
                 }
-                try {
-                    stream?.close()
-                } catch (_: Exception) {
+            } catch (_: Gated) {
+                continue
+            }
+            mic.sent(frame, eof, start)
+            val duration = bytes.size * FRAME_MS / FRAME_BYTES
+            val backlog = source.backlogBytes()
+            val sent = monotonicMs()
+            next = when {
+                backlog != null -> maxOf(next + if (backlog > FRAME_BYTES) (duration / CATCH_UP_RATE).toLong() else duration, sent - duration)
+                live && !eof || started - next > FRAME_MS / 4 || sent - next > duration -> sent + duration
+                else -> next + duration
+            }
+        }
+    }
+
+    private suspend fun play(): Nothing {
+        var speaking = false
+        while (true) {
+            val wait = synchronized(playback) {
+                val step = playback.play()
+                if (speaking != playback.speaking) {
+                    speaking = playback.speaking
+                    onEvent(VoiceCallEvent.AudioLevel(0, speaking))
+                }
+                step
+            }
+            if (wait > 0) delay(wait) else yield()
+        }
+    }
+
+    private suspend fun watchdog(started: Long): String {
+        while (true) {
+            val now = monotonicMs()
+            val elapsed = now - started
+            if (elapsed >= overallMs) return "overall_timeout"
+            if (!ready.isCompleted && elapsed >= readyMs) throw SocketTimeoutException("Voice readiness timed out")
+            synchronized(playback) {
+                playback.observe()
+                if (ready.isCompleted) {
+                    val expired = silenceTimer?.expired(turns.busy || turns.working || playback.held || playback.speaking, now)
+                        ?: (!turns.busy && now - playback.lastActivity() >= idleMs)
+                    if (expired) return "idle_timeout"
                 }
             }
-        } catch (_: Exception) {
-        }
-        if (admissionSent && !acknowledged && bodyBytes != null && session.isOwned()) {
-            onRemoteCleanupFailed?.invoke(callId, bodyBytes!!)
+            if (mic.noSpeech) return "no_speech"
+            delay(minOf(100L, idleMs, overallMs - elapsed, if (ready.isCompleted) Long.MAX_VALUE else readyMs - elapsed))
         }
     }
 }

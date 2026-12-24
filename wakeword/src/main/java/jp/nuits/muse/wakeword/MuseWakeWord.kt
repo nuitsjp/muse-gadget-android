@@ -1,6 +1,7 @@
 package jp.nuits.muse.wakeword
 
 import java.io.Closeable
+import java.io.File
 import java.util.ArrayDeque
 
 enum class WakeSensitivity(val nativeCode: Int) {
@@ -15,7 +16,7 @@ object MuseWakeWordNative {
     }
 
     @JvmStatic
-    external fun nativeCreate(sensitivity: Int): Long
+    external fun nativeCreate(sensitivity: Int, modelPath: ByteArray?): Long
 
     @JvmStatic
     external fun nativeDestroy(handle: Long)
@@ -30,21 +31,28 @@ object MuseWakeWordNative {
     external fun nativeTakePeakScore(handle: Long): Float
 }
 
+interface WakeDetector {
+    fun reset()
+    fun feed24k(pcm24k: ShortArray, frames: Int = pcm24k.size): Boolean
+}
+
 class WakeWordDetector(
     sensitivity: WakeSensitivity = WakeSensitivity.DEFAULT,
-) : Closeable {
+    model: File? = null,
+) : WakeDetector, Closeable {
     private val lock = Any()
-    private var handle: Long = MuseWakeWordNative.nativeCreate(sensitivity.nativeCode)
+    private var handle: Long = MuseWakeWordNative.nativeCreate(sensitivity.nativeCode, model?.absolutePath?.encodeToByteArray())
 
     init {
         if (handle == 0L) {
-            throw IllegalStateException("Hey Muse native runner failed to initialize")
+            throw IllegalStateException(if (model == null) "Hey Muse runner unavailable" else "Cannot open or run the requested Hey Muse model")
         }
     }
 
-    fun feed24k(pcm24k: ShortArray, frames: Int = pcm24k.size): Boolean {
+    override fun feed24k(pcm24k: ShortArray, frames: Int): Boolean {
         synchronized(lock) {
             check(handle != 0L) { "WakeWordDetector is closed" }
+            require(frames in 0..pcm24k.size) { "Invalid PCM sample count" }
             val rc = MuseWakeWordNative.nativeFeed24k(handle, pcm24k, frames)
             if (rc < 0) {
                 throw IllegalStateException("Hey Muse native inference failed; reset required")
@@ -60,11 +68,33 @@ class WakeWordDetector(
         }
     }
 
-    fun reset() {
+    override fun reset() {
         synchronized(lock) {
             check(handle != 0L) { "WakeWordDetector is closed" }
             if (!MuseWakeWordNative.nativeReset(handle)) {
                 throw IllegalStateException("Hey Muse native runner reset failed")
+            }
+        }
+    }
+
+    /** Tests chunk boundaries and reset on generated tones and silence. Does not open a microphone. */
+    fun selfCheck() {
+        val audio = ShortArray(4 * 24000) { i ->
+            val t = i / 24000.0
+            if ((t * 2).toInt() % 2 == 0) 0 else
+                (6000 * kotlin.math.sin(2 * Math.PI * (300 + 200 * t) * t)).toInt().toShort()
+        }
+        synchronized(lock) {
+            try {
+                for (step in intArrayOf(960, 1, 3, 1023, 24000)) {
+                    reset()
+                    for (start in audio.indices step step) {
+                        val frame = audio.copyOfRange(start, minOf(start + step, audio.size))
+                        check(!feed24k(frame)) { "Wake signal detected on self-test tones" }
+                    }
+                }
+            } finally {
+                reset()
             }
         }
     }
@@ -80,99 +110,87 @@ class WakeWordDetector(
     }
 }
 
-/**
- * Queues live 24 kHz mono PCM16LE frames for an active voice/video call while keeping
- * pre-wake audio ("Hey Muse" itself) and wake-chime bleed out of the transmitted stream.
- */
+class WakeWordBacklogException : java.io.IOException("Wake word capture exceeded the admission buffer")
+
+/** One second before detection. At most 91 seconds including admission, measured in PCM bytes. */
 class PreRollFrameBuffer(
-    private val maxPreRollFrames: Int = 25,
-    private val maxStartupFrames: Int = 2275, // 91 seconds at 25 fps (40 ms frames)
+    private val maxPreRollBytes: Int = 48_000,
+    private val maxStartupBytes: Int = 91 * 48_000,
 ) {
-    private val lock = Any()
-    private val preRoll = ArrayDeque<ByteArray>(maxPreRollFrames + 1)
-    private val activeQueue = ArrayDeque<ByteArray>(256)
+    init {
+        require(maxPreRollBytes in 0..maxStartupBytes && maxPreRollBytes % 2 == 0 && maxStartupBytes > 0)
+    }
+
+    private val frames = ArrayDeque<ByteArray>()
     private var capturing = false
+    private var bytes = 0
     private var muteUntilElapsedMs = 0L
+    private var overflow = false
     var preRollBytesAtTrigger: Int = 0
         private set
 
+    @Synchronized
     fun pushFrame(frameBytes: ByteArray, nowElapsedMs: Long = android.os.SystemClock.elapsedRealtime()) {
-        synchronized(lock) {
-            if (!capturing) {
-                if (maxPreRollFrames > 0) {
-                    while (preRoll.size >= maxPreRollFrames) {
-                        preRoll.removeFirst()
-                    }
-                    preRoll.addLast(frameBytes)
-                }
-            } else {
-                if (nowElapsedMs < muteUntilElapsedMs) {
-                    return
-                }
-                while (activeQueue.size >= maxStartupFrames) {
-                    activeQueue.removeFirst()
-                }
-                activeQueue.addLast(frameBytes)
-            }
+        if (!offer(frameBytes, nowElapsedMs)) {
+            overflow = true
+            throw WakeWordBacklogException()
         }
     }
 
-    /**
-     * Begins queuing microphone frames for a call.
-     * When [includePreRoll] is false (default for wake-word activation), previously buffered
-     * audio containing the spoken "Hey Muse" wake phrase is discarded so it is never sent as
-     * a user utterance to Muse. Frames arriving before [muteUntilElapsedMs] (e.g. while the
-     * local wake chime plays) are also suppressed.
-     */
-    fun startCapture(
-        includePreRoll: Boolean = false,
-        muteUntilElapsedMs: Long = 0L,
-    ) {
-        synchronized(lock) {
-            activeQueue.clear()
-            var bytes = 0
-            if (includePreRoll) {
-                while (preRoll.isNotEmpty()) {
-                    val frame = preRoll.removeFirst()
-                    bytes += frame.size
-                    activeQueue.addLast(frame)
-                }
-            } else {
-                preRoll.clear()
-            }
-            preRollBytesAtTrigger = bytes
-            this.muteUntilElapsedMs = muteUntilElapsedMs
-            capturing = true
+    @Synchronized
+    internal fun offer(frame: ByteArray, now: Long): Boolean {
+        require(frame.size in 2..1920 && frame.size % 2 == 0) { "Expected 1–960 PCM16 samples" }
+        if (overflow) throw WakeWordBacklogException()
+        if (capturing) {
+            if (now < muteUntilElapsedMs) return true
+            if (frame.size > maxStartupBytes - bytes) return false
         }
+        frames.addLast(frame)
+        bytes += frame.size
+        while (!capturing && bytes > maxPreRollBytes) {
+            val excess = bytes - maxPreRollBytes
+            val first = frames.removeFirst()
+            if (excess < first.size) frames.addFirst(first.copyOfRange(excess, first.size))
+            bytes -= minOf(excess, first.size)
+        }
+        return true
     }
 
+    /** Chime suppression and omission of the wake phrase are explicit application choices. */
+    @Synchronized
+    fun startCapture(includePreRoll: Boolean = true, muteUntilElapsedMs: Long = 0L) {
+        check(!capturing) { "Capture already started" }
+        if (!includePreRoll) {
+            frames.clear()
+            bytes = 0
+        }
+        preRollBytesAtTrigger = bytes
+        this.muteUntilElapsedMs = muteUntilElapsedMs
+        capturing = true
+    }
+
+    @Synchronized
     fun muteUntil(untilElapsedMs: Long) {
-        synchronized(lock) {
-            if (untilElapsedMs > muteUntilElapsedMs) {
-                muteUntilElapsedMs = untilElapsedMs
-            }
-        }
+        muteUntilElapsedMs = maxOf(muteUntilElapsedMs, untilElapsedMs)
     }
 
+    @Synchronized
     fun pollTriggeredFrame(): ByteArray? {
-        synchronized(lock) {
-            return if (!capturing || activeQueue.isEmpty()) null else activeQueue.removeFirst()
-        }
+        if (overflow) throw WakeWordBacklogException()
+        if (!capturing) return null
+        return frames.pollFirst()?.also { bytes -= it.size }
     }
 
-    fun backlogBytes(): Int {
-        synchronized(lock) {
-            return activeQueue.size * 1920
-        }
-    }
+    @Synchronized
+    fun backlogBytes(): Int = if (capturing) bytes else 0
 
+    @Synchronized
     fun reset() {
-        synchronized(lock) {
-            capturing = false
-            muteUntilElapsedMs = 0L
-            preRollBytesAtTrigger = 0
-            preRoll.clear()
-            activeQueue.clear()
-        }
+        capturing = false
+        muteUntilElapsedMs = 0L
+        preRollBytesAtTrigger = 0
+        frames.clear()
+        bytes = 0
+        overflow = false
     }
 }

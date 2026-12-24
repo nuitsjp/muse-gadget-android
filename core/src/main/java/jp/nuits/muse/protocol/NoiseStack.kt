@@ -220,7 +220,7 @@ object NoiseFraming {
         }
     }
 
-    class Decoder {
+    class Decoder(private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
         private class Assembly(
             val total: Int,
             val createdAtMs: Long,
@@ -239,7 +239,7 @@ object NoiseFraming {
                 require(frame.chunkIndex in 0 until frame.totalChunks) { "chunkIndex out of range" }
                 require(frame.payload.size <= MAX_CHUNK_PAYLOAD) { "Noise frame payload too large" }
 
-                val now = System.currentTimeMillis()
+                val now = clockMs()
                 pending.entries.removeIf { now - it.value.createdAtMs > ASSEMBLY_TTL_MS }
 
                 val totalInt = frame.totalChunks.toInt()
@@ -337,7 +337,7 @@ data class ServiceFrame(
 )
 
 object NoiseEnvelope {
-    private fun decodeUtf8Strict(bytes: ByteArray): String = String(bytes, Charsets.UTF_8)
+    private fun decodeUtf8Strict(bytes: ByteArray): String = bytes.decodeToString(throwOnInvalidSequence = true)
 
     fun encodeHeader(h: NoiseHeader): ByteArray {
         val out = ByteArrayOutputStream()

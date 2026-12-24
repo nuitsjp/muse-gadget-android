@@ -77,8 +77,8 @@ class RequestGatesTest {
         gate.request("owner", "b") { WakeVmAnswer(403) }
         time = 60_000
         gate.request("owner", "a") { WakeVmAnswer(503) }
-        time = 179_999
-        gate.request("owner", "a") { error("exponential delay") }
+        time = 89_999
+        gate.request("owner", "a") { error("global floor after ordinary 503") }
         time++
         var sent = 0
         gate.request("owner", "a") { sent++; WakeVmAnswer(503, 7200.0) }
@@ -86,7 +86,7 @@ class RequestGatesTest {
         gate.request("owner", "b") { error("refusal") }
         time++
         gate.request("owner", "b") { sent++; WakeVmAnswer(200) }
-        time = 3_779_999
+        time = 3_689_999
         gate.request("owner", "a") { error("retry-after") }
         time++
         gate.request("owner", "a") { sent++; WakeVmAnswer(200) }

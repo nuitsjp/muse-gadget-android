@@ -17,7 +17,6 @@ import android.bluetooth.le.AdvertiseSettings
 import android.bluetooth.le.BluetoothLeAdvertiser
 import android.content.Context
 import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Handler
@@ -36,8 +35,8 @@ import jp.nuits.muse.protocol.PairingSession
 import jp.nuits.muse.protocol.ProvisionFailedException
 import jp.nuits.muse.protocol.SavedPairing
 import jp.nuits.muse.protocol.ServerHosts
-import java.net.InetSocketAddress
-import java.net.Socket
+import jp.nuits.muse.protocol.ApiReachability
+import jp.nuits.muse.protocol.ProvisioningMode
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -77,13 +76,7 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
         return ok
     }
 
-    override fun cachedOnline(): Boolean {
-        if (onlineCached) return true
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    override fun cachedOnline(): Boolean = onlineCached
 
     @Suppress("DEPRECATION")
     @SuppressLint("MissingPermission")
@@ -98,15 +91,20 @@ class AndroidSetupNetwork(private val context: Context) : BleSetupNetwork {
         }
     }
 
+    @Volatile private var failure: String? = null
+
+    override fun failureDetail(): String? = failure
+
     private fun checkTcpReachable(): Boolean {
-        return try {
-            Socket().use { sock ->
-                sock.connect(InetSocketAddress("api.muse.ai", 443), 4000)
-                true
-            }
-        } catch (_: Exception) {
-            false
+        val result = ApiReachability.probe()
+        val online = result == ApiReachability.Result.ONLINE
+        failure = when {
+            online -> null
+            runCatching { context.getSystemService(ConnectivityManager::class.java)?.activeNetwork == null }
+                .getOrDefault(false) -> "ネットワーク未接続です。Wi-Fi の接続を確認してください"
+            else -> result.detail
         }
+        return online
     }
 }
 
@@ -116,6 +114,7 @@ class AndroidBlePairingServer(
     private val store: GadgetStateStore,
     private val version: String = MuseApi.APP_VERSION,
     private val wifiSetup: WifiSetup? = null,
+    private val mode: ProvisioningMode = ProvisioningMode.CURRENT_CONNECTION,
     private val onStatusUpdate: (String) -> Unit,
     private val onProvisionCommitted: () -> Unit = {},
     private val onPairedSuccess: (SavedPairing) -> Unit,
@@ -215,25 +214,25 @@ class AndroidBlePairingServer(
         }
     }
 
-    fun start(timeoutSeconds: Int = 600): GadgetIdentity {
+    /** Replacing a pairing requires explicit consent. The previous pairing stays active until commit. */
+    fun start(timeoutSeconds: Int = 600, force: Boolean = false): GadgetIdentity {
+        require(timeoutSeconds > 0)
         check(!stopped.get() && controller == null) { "Create a new server for each pairing attempt" }
         return try {
-            startServer(timeoutSeconds)
+            startServer(timeoutSeconds, force)
         } catch (e: Exception) {
             stop()
             throw e
         }
     }
 
-    private fun startServer(timeoutSeconds: Int): GadgetIdentity {
+    private fun startServer(timeoutSeconds: Int, force: Boolean): GadgetIdentity {
+        val (identity, sdkToken, expectedId) = store.preparePairing(force)
         val bt = adapter ?: throw IllegalStateException("Bluetoothアダプターが見つかりません")
         check(bt.isEnabled) { "Bluetooth must be enabled before pairing" }
         val adv = bt.bluetoothLeAdvertiser
             ?: throw IllegalStateException("この端末ではBLE Peripheralアドバタイズが利用できません")
         advertiser = adv
-
-        val sdkToken = store.loadSdkToken()
-        val identity = store.loadOrCreateIdentity()
 
         savedAdapterName = PairingName.change(bt.name, identity.bleName, bt::setName)
 
@@ -254,8 +253,9 @@ class AndroidBlePairingServer(
             transport = this,
             network = setupNet,
             wifiSetup = wifiSetup,
+            mode = mode,
             onStatusLog = onStatusUpdate,
-            provision = { creds, commit -> verifyAndSaveProvision(creds, commit, identity.setupNodeId, sdkToken) },
+            provision = { creds, commit -> verifyAndSaveProvision(creds, commit, identity.setupNodeId, sdkToken, expectedId) },
             onComplete = {
                 if (!stopped.get()) {
                     mainHandler.postDelayed(completeRunnable, 1500L)
@@ -426,12 +426,16 @@ class AndroidBlePairingServer(
         commit: ((() -> Boolean) -> Boolean),
         setupNodeId: String,
         sdkToken: String?,
+        expectedId: String?,
     ) {
         val apiUrl = creds.apiUrl.takeIf { it.startsWith("https://") } ?: ""
         val apiUrlV2 = creds.apiUrlV2.takeIf { it.startsWith("https://") } ?: ""
         if (!creds.tokenOnly) {
-            val (vms, _) = MuseApi.fetchVmsWithStatus(creds.accessToken, ServerHosts.apiRoot(apiUrlV2))
-            if (vms.isEmpty()) throw ProvisionFailedException("auth_failed")
+            var failure: Exception? = null
+            val (vms, status) = MuseApi.fetchVmsWithStatus(creds.accessToken, ServerHosts.apiRoot(apiUrlV2)) {
+                failure = it
+            }
+            if (vms.isEmpty()) throw ProvisionFailedException("auth_failed", vmFailureDetail(status, failure))
         }
         val record = SavedPairing(
             accessToken = creds.accessToken,
@@ -445,17 +449,19 @@ class AndroidBlePairingServer(
             sdkTokenHint = GadgetStateStore.sdkTokenHint(sdkToken),
             nodeId = setupNodeId,
             preferredVmId = creds.preferredVmId,
+            vmVerifiedAtSetup = !creds.tokenOnly,
         )
-        val ok = commit {
-            try {
-                store.saveNewPairing(record)
+        val saved = commit {
+            val current = try {
+                store.commitPairing(expectedId, record)
             } catch (_: Exception) {
-                return@commit false
+                throw ProvisionFailedException("error_storage", "登録情報を保存できませんでした")
             }
+            if (!current) throw ProvisionFailedException("error_storage", "受付中に登録が変わったため設定を中止しました")
             committedOwnerKey = record.pairingId
             true
         }
-        if (!ok) throw ProvisionFailedException("error_storage")
+        if (!saved) throw ProvisionFailedException("error_storage", "ペアリングの有効期限が切れました")
         onProvisionCommitted()
     }
 
@@ -501,4 +507,16 @@ internal fun dispatchDelayedBleCompletion(
     } else {
         stopServer("")
     }
+}
+
+internal fun vmFailureDetail(status: Int?, failure: Exception?): String = when {
+    failure is javax.net.ssl.SSLException -> "VM 取得時に TLS 接続に失敗しました"
+    failure is java.net.UnknownHostException -> "VM 取得先の名前解決に失敗しました"
+    failure is java.io.InterruptedIOException -> "VM 取得がタイムアウトしました"
+    failure is java.net.ConnectException -> "VM 取得先への TCP 接続に失敗しました"
+    status == 401 || status == 403 -> "認証またはアクセスが拒否されました（HTTP $status）"
+    status == 429 -> "要求が多すぎます。時間を置いて再試行してください（HTTP 429）"
+    status == null -> "VM 一覧を受信できないか、応答を読み取れませんでした"
+    status in 200..299 -> "利用できる VM が見つかりませんでした"
+    else -> "VM 一覧を取得できませんでした（HTTP $status）"
 }

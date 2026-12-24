@@ -6,188 +6,153 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import jp.nuits.muse.protocol.CheckStatus
+import jp.nuits.muse.protocol.DeviceCheck
 import jp.nuits.muse.protocol.RealtimeVoiceCall
+import jp.nuits.muse.rtc.MuseOpusDecoder
+import jp.nuits.muse.rtc.MuseOpusEncoder
 import jp.nuits.muse.protocol.VoicePcmSink
 import jp.nuits.muse.protocol.VoicePcmSource
+import jp.nuits.muse.rtc.Pcm24To48Upsampler
+import jp.nuits.muse.rtc.Pcm48To24Downsampler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicLong
+import java.io.IOException
 
-class AndroidPcm24kTrack : VoicePcmSink, java.io.Closeable {
-    private val headLock = Any()
-    private val writeLock = Any()
-    private val released = java.util.concurrent.atomic.AtomicBoolean(false)
-    private val flushGeneration = java.util.concurrent.atomic.AtomicInteger(0)
-    private val minBuf = AudioTrack.getMinBufferSize(
-        RealtimeVoiceCall.SAMPLE_RATE,
-        AudioFormat.CHANNEL_OUT_MONO,
-        AudioFormat.ENCODING_PCM_16BIT,
-    ).coerceAtLeast(RealtimeVoiceCall.FRAME_BYTES * 8)
+/** Query formats and exercise Opus on synthetic silence. Does not open a microphone or speaker. */
+fun checkAudio(deviceRate: Int = 24000): List<DeviceCheck> {
+    require(deviceRate == 24000 || deviceRate == 48000)
+    fun check(name: String, test: () -> Boolean) = if (runCatching(test).getOrDefault(false)) {
+        DeviceCheck(name, CheckStatus.OK, "Supported")
+    } else DeviceCheck(name, CheckStatus.FAIL, "Unavailable")
+    return listOf(
+        check("PCM input $deviceRate Hz") {
+            AudioRecord.getMinBufferSize(deviceRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT) > 0
+        },
+        check("PCM output $deviceRate Hz") {
+            AudioTrack.getMinBufferSize(deviceRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT) > 0
+        },
+        check("Opus") {
+            val packet = MuseOpusEncoder().use { it.encode(ByteArray(MuseOpusEncoder.FRAME_BYTES)) }
+            MuseOpusDecoder().use { it.decode(packet).size == MuseOpusEncoder.FRAME_BYTES }
+        },
+    )
+}
 
-    override val queueCapacityBytes: Int = maxOf(minBuf * 2, RealtimeVoiceCall.SAMPLE_RATE * 2) // >= 1s buffer
+private const val FRAME = RealtimeVoiceCall.FRAME_BYTES
+private const val QUEUE = FRAME * 8
 
-    private val track: AudioTrack = AudioTrack.Builder()
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                .build()
-        )
-        .setAudioFormat(
-            AudioFormat.Builder()
-                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                .setSampleRate(RealtimeVoiceCall.SAMPLE_RATE)
-                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                .build()
-        )
-        .setBufferSizeInBytes(queueCapacityBytes)
+/** Counts are always in 24 kHz PCM bytes, including when using a 48 kHz device. */
+class AndroidPcm24kTrack(private val deviceRate: Int = 24000) : VoicePcmSink, java.io.Closeable {
+    init { require(deviceRate == 24000 || deviceRate == 48000) }
+    private val ratio = deviceRate / 24000
+    private var upsampler = Pcm24To48Upsampler()
+    private var released = false
+    override val queueCapacityBytes = QUEUE
+    private val minBuf = AudioTrack.getMinBufferSize(deviceRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    private val track = AudioTrack.Builder()
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+            .setSampleRate(deviceRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+        .setBufferSizeInBytes(maxOf(minBuf, QUEUE * ratio))
         .setTransferMode(AudioTrack.MODE_STREAM)
         .build()
-        .apply { play() }
-
-    private val writtenSamples = AtomicLong(0L)
-    private var lastHeadUnsigned = 0L
-    private var headWrapOffset = 0L
-
-    private fun playedSamplesLocked(): Long {
-        if (released.get()) return writtenSamples.get()
-        val raw = try {
-            track.playbackHeadPosition.toLong() and 0xFFFFFFFFL
-        } catch (_: Exception) {
-            return writtenSamples.get()
+        .apply {
+            try { play() } catch (e: Exception) { release(); throw e }
         }
-        if (raw < lastHeadUnsigned) {
-            headWrapOffset += 0x100000000L
-        }
-        lastHeadUnsigned = raw
-        return headWrapOffset + raw
-    }
+    private var written = 0L
+    private var lastHead = 0L
+    private var headWrap = 0L
 
     override val queuedBytes: Int
-        get() = synchronized(headLock) {
-            if (released.get()) return 0
-            val pendingSamples = (writtenSamples.get() - playedSamplesLocked()).coerceAtLeast(0L)
-            (pendingSamples * 2L).coerceAtMost(queueCapacityBytes.toLong()).toInt()
+        @Synchronized get() {
+            if (released || track.playState != AudioTrack.PLAYSTATE_PLAYING) throw IOException("Audio output stopped")
+            val head = track.playbackHeadPosition.toLong() and 0xffffffffL
+            if (head < lastHead) headWrap += 0x100000000L
+            lastHead = head
+            return ((written - headWrap - head).coerceAtLeast(0) * 2 / ratio).coerceAtMost(QUEUE.toLong()).toInt()
         }
 
+    @Synchronized
     override fun writePcm(pcm: ByteArray): Int {
-        if (pcm.isEmpty() || released.get()) return queuedBytes
-        val genAtStart = flushGeneration.get()
-        synchronized(writeLock) {
-            if (released.get() || flushGeneration.get() != genAtStart) return queuedBytes
-            var offset = 0
-            while (offset < pcm.size && !released.get() && flushGeneration.get() == genAtStart) {
-                val written = try {
-                    track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
-                } catch (_: Exception) {
-                    break
-                }
-                if (written <= 0) break
-                offset += written
-                if (!released.get() && flushGeneration.get() == genAtStart) {
-                    writtenSamples.addAndGet((written / 2).toLong())
-                }
-            }
-            if (!released.get() && flushGeneration.get() == genAtStart) {
-                try {
-                    if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                        track.play()
-                    }
-                } catch (_: Exception) {
-                }
-            }
-        }
+        require(pcm.size in 2..FRAME && pcm.size % 2 == 0)
+        if (queuedBytes + pcm.size > QUEUE) throw IOException("Audio playback queue full")
+        val bytes = if (ratio == 2) upsampler.feed(pcm) else pcm
+        val count = track.write(bytes, 0, bytes.size, AudioTrack.WRITE_NON_BLOCKING)
+        if (count > 0) written += count / 2
+        if (count != bytes.size) throw IOException("Incomplete AudioTrack write ($count)")
         return queuedBytes
     }
 
+    @Synchronized
     override fun flushPcm(): Int {
-        if (released.get()) return 0
-        flushGeneration.incrementAndGet()
+        if (released) return 0
         val discarded = queuedBytes
-        // Pause outside writeLock first so any in-flight WRITE_BLOCKING unblocks immediately.
-        try {
-            track.pause()
-            track.flush()
-        } catch (_: Exception) {
-        }
-        synchronized(writeLock) {
-            if (!released.get()) {
-                synchronized(headLock) {
-                    try {
-                        track.pause()
-                        track.flush()
-                        writtenSamples.set(0L)
-                        lastHeadUnsigned = 0L
-                        headWrapOffset = 0L
-                        track.play()
-                    } catch (_: Exception) {
-                    }
-                }
-            }
-        }
+        track.pause()
+        track.flush()
+        written = 0
+        lastHead = 0
+        headWrap = 0
+        upsampler = Pcm24To48Upsampler()
+        track.play()
         return discarded
     }
 
+    @Synchronized
     override fun close() {
-        if (!released.compareAndSet(false, true)) return
-        flushGeneration.incrementAndGet()
-        // Stop/flush outside writeLock first so any blocked writePcm returns immediately.
+        if (released) return
+        released = true
         try {
             track.pause()
             track.flush()
             track.stop()
-        } catch (_: Exception) {
-        }
-        synchronized(writeLock) {
-            synchronized(headLock) {
-                writtenSamples.set(0L)
-                lastHeadUnsigned = 0L
-                headWrapOffset = 0L
-            }
-            try {
-                track.release()
-            } catch (_: Exception) {
-            }
+        } finally {
+            track.release()
         }
     }
 }
 
-class AndroidMic24kCapture : VoicePcmSource, java.io.Closeable {
-
-    override suspend fun nextFrame(): ByteArray? = withContext(Dispatchers.IO) {
-        val frame = ByteArray(RealtimeVoiceCall.FRAME_BYTES)
-        val count = record.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
-        check(count >= 0) { "AudioRecord.read failed: $count" }
-        when (count) {
-            0 -> null
-            frame.size -> frame
-            else -> frame.copyOf(count)
-        }
-    }
-
-    override fun close() = record.release()
-
-    private val minBuf = AudioRecord.getMinBufferSize(
-        RealtimeVoiceCall.SAMPLE_RATE,
-        AudioFormat.CHANNEL_IN_MONO,
-        AudioFormat.ENCODING_PCM_16BIT,
-    ).coerceAtLeast(RealtimeVoiceCall.FRAME_BYTES * 8)
-
+/** Start capture on the first read, so VM lookup and admission cannot queue pre-call audio. */
+class AndroidMic24kCapture(deviceRate: Int = 24000) : VoicePcmSource, java.io.Closeable {
+    init { require(deviceRate == 24000 || deviceRate == 48000) }
+    override val realtime = true
+    private val ratio = deviceRate / 24000
+    private val decimator = if (ratio == 2) Pcm48To24Downsampler() else null
+    private val minBuf = AudioRecord.getMinBufferSize(deviceRate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
     @SuppressLint("MissingPermission")
     private val record = AudioRecord(
-        MediaRecorder.AudioSource.VOICE_RECOGNITION,
-        RealtimeVoiceCall.SAMPLE_RATE,
-        AudioFormat.CHANNEL_IN_MONO,
-        AudioFormat.ENCODING_PCM_16BIT,
-        minBuf * 2,
+        MediaRecorder.AudioSource.VOICE_RECOGNITION, deviceRate, AudioFormat.CHANNEL_IN_MONO,
+        AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuf, QUEUE * ratio),
     ).apply {
-        try {
-            check(state == AudioRecord.STATE_INITIALIZED) { "AudioRecord initialization failed" }
-            startRecording()
-            check(recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Microphone unavailable" }
-        } catch (e: Exception) {
+        if (state != AudioRecord.STATE_INITIALIZED) {
             release()
-            throw e
+            throw IOException("AudioRecord initialization failed")
         }
+    }
+    private var started = false
+    private var closed = false
+
+    override suspend fun nextFrame(): ByteArray = withContext(Dispatchers.IO) {
+        synchronized(this@AndroidMic24kCapture) {
+            check(!closed)
+            if (!started) {
+                record.startRecording()
+                started = true
+            }
+        }
+        if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw IOException("Microphone stopped")
+        val frame = ByteArray(FRAME * ratio)
+        val count = record.read(frame, 0, frame.size, AudioRecord.READ_BLOCKING)
+        if (count <= 0 || count % 2 != 0) throw IOException("AudioRecord read failed ($count)")
+        val bytes = if (count == frame.size) frame else frame.copyOf(count)
+        decimator?.feed(bytes) ?: bytes
+    }
+
+    @Synchronized
+    override fun close() {
+        if (closed) return
+        closed = true
+        try { if (started) record.stop() } finally { record.release() }
     }
 }

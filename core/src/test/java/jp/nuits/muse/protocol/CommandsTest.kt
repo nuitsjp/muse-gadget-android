@@ -1,7 +1,6 @@
 package jp.nuits.muse.protocol
 
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -11,6 +10,31 @@ class CommandsTest {
     private val device = DeviceDescription("gadget-123456", "Desk", "1", guide = "guide",
         capabilities = JSONObject().put("audio", true))
     private fun cmd(name: String, ms: Long = 30_000) = Command(name, "test", timeoutMs = ms) { it }
+
+    @Test fun observesReceiptValidationAndExecutionWithoutArgumentsOrUnknownNames() = runBlocking {
+        val events = mutableListOf<String>()
+        val cmd = Command("chat.switch", "switch", required = mapOf("name" to Parameter(JsonType.STRING, "name"))) {
+            if (it.getString("name") == "denied") throw CommandFailure("unknown_chat", "private")
+            it
+        }
+        val dispatcher = CommandDispatcher(device, listOf(cmd), "id", onCommandEvent = { name, event ->
+            events += "$name $event"
+            if (event == "started") error("observer failure")
+        })
+        suspend fun invoke(name: String, params: Any) = dispatcher.dispatch("secret", name, params) { true }!!
+        assertFalse(invoke("private.name", "raw").getBoolean("ok"))
+        assertFalse(invoke("chat.switch", JSONObject()).getBoolean("ok"))
+        assertFalse(invoke("chat.switch", JSONObject().put("name", "denied")).getBoolean("ok"))
+        assertTrue(invoke("chat.switch", JSONObject().put("name", "private")).getBoolean("ok"))
+        assertNull(dispatcher.dispatch("", "chat.switch", JSONObject()) { true })
+        assertEquals(listOf(
+            "unknown received", "unknown invalid_params",
+            "chat.switch received", "chat.switch invalid_params",
+            "chat.switch received", "chat.switch started", "chat.switch unknown_chat",
+            "chat.switch received", "chat.switch started", "chat.switch ok",
+            "chat.switch received", "chat.switch dropped",
+        ), events)
+    }
 
     @Test fun rejectsInvalidContracts() {
         for (name in listOf("system.run", "file.read", "device.guide", "link.result", "x", "a..b",
@@ -93,5 +117,53 @@ class CommandsTest {
         }
         assertTrue(cancelled)
         assertNull(dispatcher.dispatch("x".repeat(MAX_CONTROL_BYTES), "a.throw", JSONObject()) { true })
+    }
+
+    @Test fun deviceHealthWorksWithoutGuide() = runBlocking {
+        val plain = device.copy(guide = null, capabilities = null)
+        val dispatcher = CommandDispatcher(plain, emptyList(), "id")
+        val specs = dispatcher.registration.getJSONObject("params").getJSONObject("commands_v2")
+        assertEquals(setOf("device.health"), specs.keys().asSequence().toSet())
+        val response = dispatcher.dispatch("id", "device.health", JSONObject()) { true }!!
+        val payload = response.getJSONObject("payload")
+        assertEquals(MuseApi.APP_VERSION, payload.getString("version"))
+        assertTrue(payload.keys().asSequence().all { it in setOf("version", "hostname", "uptime_s", "load",
+            "memory_mb", "disk_gb", "temperature_c", "model") })
+        assertFalse(dispatcher.dispatch("id", "device.guide", JSONObject()) { true }!!.getBoolean("ok"))
+        assertThrows(IllegalArgumentException::class.java) { cmd("device.health") }
+        assertThrows(IllegalArgumentException::class.java) { plain.copy(guide = "あ".repeat(1366)) }
+        assertThrows(IllegalArgumentException::class.java) { plain.copy(guide = "") }
+        Unit
+    }
+
+    @Test fun reconnectCountsOldWorkAndDiscardsCancelledQueueAndResults() = runBlocking {
+        val slots = CommandSlots()
+        val release = CompletableDeferred<Unit>()
+        var oldRuns = 0
+        val first = CommandDispatcher(device, listOf(Command("job.run", "first") {
+            oldRuns++
+            withContext(NonCancellable) { release.await() }
+            it
+        }), "old", slots)
+        val second = CommandDispatcher(device, listOf(cmd("job.run")), "new", slots)
+        val jobs = List(6) { index ->
+            async(start = CoroutineStart.UNDISPATCHED) {
+                first.dispatch("$index", "job.run", JSONObject()) { true }
+            }
+        }
+        assertEquals(4, oldRuns)
+        jobs.forEach { it.cancel() }
+        val next = async(start = CoroutineStart.UNDISPATCHED) {
+            second.dispatch("new", "job.run", JSONObject()) { true }
+        }
+        yield()
+        assertFalse(next.isCompleted)
+        release.complete(Unit)
+        jobs.joinAll()
+        assertEquals(4, oldRuns)
+        assertTrue(next.await()!!.getBoolean("ok"))
+        val moved = CommandDispatcher(device, listOf(Command("job.move", "move") { it.put("done", true) }), "id")
+        var remaining = 2
+        assertNull(moved.dispatch("stale", "job.move", JSONObject()) { remaining-- > 0 })
     }
 }

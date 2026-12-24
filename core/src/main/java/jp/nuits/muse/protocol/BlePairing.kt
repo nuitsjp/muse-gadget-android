@@ -361,7 +361,7 @@ class PairingSession(
     private val mac: String,
     private val firmwareVersion: String,
     private val sdkToken: String?,
-    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val keyGenerator: () -> KeyPair = { PairingV5.generateP256KeyPair() },
     private val randomBytes: (Int) -> ByteArray = { n -> ByteArray(n).also { SecureRandom().nextBytes(it) } },
 ) {
@@ -499,7 +499,12 @@ class PairingSession(
             throw PairingException(PairingV5.ERROR_DECRYPT)
         }
         rxCounter += 1L
-        String(plaintext, Charsets.UTF_8)
+        try {
+            plaintext.decodeToString(throwOnInvalidSequence = true)
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            resetLocked()
+            throw PairingException(PairingV5.ERROR_DECRYPT)
+        }
     }
 
     fun handleClientFinished(command: JSONObject): Int = lock.withLock {
@@ -602,7 +607,7 @@ data class BleProvisionCredentials(
     val tokenOnly: Boolean,
 )
 
-class ProvisionFailedException(val status: String) : Exception(status)
+class ProvisionFailedException(val status: String, val detail: String = status) : Exception(status)
 
 interface BleSetupTransport {
     fun mtu(): Int
@@ -610,12 +615,16 @@ interface BleSetupTransport {
     fun disconnect(delayMs: Long)
 }
 
+/** Current connection is the Linux setup flow. Other modes must be explicitly selected. */
+enum class ProvisioningMode { CURRENT_CONNECTION, CONFIGURE_WIFI, TOKENS_ONLY }
+
 /** Called on the provisioning worker after encrypted pairing confirmation. */
 fun interface WifiSetup {
     fun connect(ssid: String, password: String, auth: String?): Boolean
 }
 
 interface BleSetupNetwork {
+    fun failureDetail(): String? = null
     fun isOnlineNow(): Boolean
     fun cachedOnline(): Boolean
     fun currentSsid(): String?
@@ -644,11 +653,16 @@ class BleSetupController(
     private val transport: BleSetupTransport,
     private val network: BleSetupNetwork,
     private val wifiSetup: WifiSetup? = null,
+    private val mode: ProvisioningMode = ProvisioningMode.CURRENT_CONNECTION,
     private val onStatusLog: (String) -> Unit = {},
     private val provision: (BleProvisionCredentials, ((() -> Boolean) -> Boolean)) -> Unit,
     private val onComplete: () -> Unit,
 ) {
+    init { require((mode == ProvisioningMode.CONFIGURE_WIFI) == (wifiSetup != null)) }
+
     private val assembler = BleFraming.ChunkAssembler()
+    private val connection = Any()
+    private var connectionId = 0L
     private val worker = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ble-setup-worker").apply { isDaemon = true }
     }
@@ -658,19 +672,22 @@ class BleSetupController(
     private var provisioning = false
 
     fun onWrite(packet: ByteArray) {
-        val complete = synchronized(assembler) { assembler.feed(packet) }
+        val (id, complete) = synchronized(connection) { connectionId to assembler.feed(packet) }
         if (complete != null) {
             worker.execute {
                 try {
-                    handleMessage(complete, decrypted = false)
+                    synchronized(connection) {
+                        if (id == connectionId) handleMessage(complete, decrypted = false)
+                    }
                 } catch (_: Exception) {
                 }
             }
         }
     }
 
-    fun onDisconnect() {
-        synchronized(assembler) { assembler.reset() }
+    fun onDisconnect() = synchronized(connection) {
+        connectionId++
+        assembler.reset()
         stateLock.withLock { plaintextBlocked = false }
         pairing.reset()
     }
@@ -682,7 +699,7 @@ class BleSetupController(
 
     private fun handleMessage(raw: ByteArray, decrypted: Boolean = false) {
         val command = try {
-            JSONObject(String(raw, Charsets.UTF_8))
+            strictObject(raw.decodeToString(throwOnInvalidSequence = true))
         } catch (_: Exception) {
             sendStatus("error_invalid_command")
             return
@@ -713,7 +730,7 @@ class BleSetupController(
             put(k, v)
         }
         put("build_sha", "")
-        put("wifi", "optional")
+        if (mode == ProvisioningMode.TOKENS_ONLY) put("wifi", "optional")
         put("network_ready", network.cachedOnline())
     }
 
@@ -754,10 +771,12 @@ class BleSetupController(
     private fun handleWifiScan() {
         val arr = JSONArray()
         val current = network.currentSsid()
-        if (network.cachedOnline() && !current.isNullOrBlank()) {
+        if (!network.cachedOnline()) {
+            network.failureDetail()?.let(onStatusLog)
+        } else {
             arr.put(
                 JSONObject().apply {
-                    put("ssid", current)
+                    put("ssid", current?.takeIf { it.isNotBlank() } ?: "Use current connection")
                     put("rssi", -40)
                     put("secure", false)
                 }
@@ -767,12 +786,14 @@ class BleSetupController(
     }
 
     private fun handleProvision(command: JSONObject) {
-        val ssid = command.opt("ssid") ?: ""
-        val password = command.opt("password") ?: ""
+        val tokenOnly = mode == ProvisioningMode.TOKENS_ONLY
+        val ssid = command.opt("ssid") ?: if (tokenOnly) "" else null
+        val password = command.opt("password") ?: if (tokenOnly) "" else null
         val access = command.opt("access_token") as? String
         val refresh = command.opt("refresh_token") as? String
-        if (ssid !is String || password !is String || (ssid.isEmpty() && password.isNotEmpty()) ||
-            (ssid.isNotEmpty() && !command.has("password")) ||
+        if (ssid !is String || password !is String ||
+            tokenOnly && (ssid.isNotEmpty() || password.isNotEmpty()) ||
+            mode == ProvisioningMode.CONFIGURE_WIFI && ssid.isEmpty() ||
             access.isNullOrBlank() || refresh.isNullOrBlank() || command.opt("token_type") != "device") {
             sendStatus("error_missing_credentials")
             return
@@ -808,14 +829,14 @@ class BleSetupController(
             apiUrlV2 = apiUrlV2,
             noiseHost = noiseHost,
             preferredVmId = prefVm,
-            tokenOnly = ssid.isEmpty(),
+            tokenOnly = tokenOnly,
         )
         Thread({
             try {
                 if (!pairing.extendProvisioning(gen)) return@Thread
                 if (!creds.tokenOnly) {
                     sendStatus("wifi_connecting", gen)
-                    val joined = try {
+                    val joined = mode == ProvisioningMode.CURRENT_CONNECTION || try {
                         val auth = command.opt("auth")
                         val compatible = when (auth) {
                             null, JSONObject.NULL -> true
@@ -823,26 +844,25 @@ class BleSetupController(
                             "psk", "sae" -> password.isNotEmpty()
                             else -> false
                         }
-                        compatible && if (wifiSetup != null) {
-                            wifiSetup.connect(ssid, password, auth as? String)
-                        } else {
-                            ssid == network.currentSsid() && password.isEmpty() && command.isNull("auth")
-                        }
+                        compatible && wifiSetup!!.connect(ssid, password, auth as? String)
                     } catch (_: Exception) {
                         false
                     }
-                    if (!joined || !network.isOnlineNow()) {
-                        pairing.extendProvisioning(gen)
+                    if (!joined || !runCatching { network.isOnlineNow() }.getOrDefault(false)) {
+                        if (!pairing.extendProvisioning(gen)) return@Thread
+                        if (joined) network.failureDetail()?.let(onStatusLog)
                         sendStatus("wifi_failed", gen)
                         return@Thread
                     }
                     sendStatus("wifi_connected", gen)
                 }
+                if (!pairing.extendProvisioning(gen)) return@Thread
                 val commitFn: (() -> Boolean) -> Boolean = { save -> pairing.commitProvisioning(gen, save) }
                 try {
                     provision(creds, commitFn)
                 } catch (err: ProvisionFailedException) {
-                    onStatusLog("プロビジョニング失敗: ${err.status}")
+                    if (!pairing.extendProvisioning(gen)) return@Thread
+                    onStatusLog("設定に失敗しました。${err.detail}")
                     sendStatus(err.status, gen)
                     transport.disconnect(500L)
                     return@Thread
