@@ -492,7 +492,7 @@ class RealtimeVoiceCall(
     private suspend fun input(source: VoicePcmSource, realtime: Boolean): Nothing {
         ready.await()
         val live = realtime && source.backlogBytes() == null
-        val activity = SpeechActivity(FRAME_MS)
+        val activity = SpeechActivity()
         var next = monotonicMs()
         var position = 0L
         var eof = false
@@ -518,7 +518,7 @@ class RealtimeVoiceCall(
                 if (frame.active) playback.active()
                 onEvent(VoiceCallEvent.AudioLevel(frame.rms, playback.speaking))
             }
-            if (activity.update(frame.rms)) silenceTimer?.speech()
+            if (activity.update(frame.rms, bytes.size / 2)) silenceTimer?.speech()
             if (eof || !live) delay(next - monotonicMs())
             yield()
             if (ended || synchronized(playback) { epoch != playback.epoch || playback.gated }) continue

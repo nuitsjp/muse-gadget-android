@@ -76,7 +76,7 @@ class VideoStreamTest {
     }
 
     private class Done : Exception()
-    private fun frames(live: Boolean, gatedCount: Int, threshold: Int, vararg frames: ByteArray): List<ByteArray> {
+    private fun frames(live: Boolean, gatedCount: Int, threshold: Int, vararg frames: ByteArray, onSpeech: (Boolean) -> Unit = {}): List<ByteArray> {
         val sent = mutableListOf<ByteArray>()
         val source = object : VoicePcmSource {
             val data = frames.iterator()
@@ -85,7 +85,7 @@ class VideoStreamTest {
         runBlocking {
             try {
                 withTimeout(2000) {
-                    VideoInput(threshold).pump(source, live, { sent.size < gatedCount }, { _, _ -> }) {
+                    VideoInput(threshold).pump(source, live, { sent.size < gatedCount }, { _, speech -> onSpeech(speech) }) {
                         sent.add(it.copyOf())
                         if (sent.size == 4) throw Done()
                     }
@@ -93,6 +93,13 @@ class VideoStreamTest {
             } catch (_: Done) { }
         }
         return sent
+    }
+
+    @Test fun videoCountsQuietSpeechOnlyAfter80ms() {
+        val speech = mutableListOf<Boolean>()
+        val pcm = ByteArray(1920) { if (it % 2 == 0) 154.toByte() else 0 }
+        frames(true, 0, 0, pcm, pcm) { speech.add(it) }
+        assertEquals(listOf(false, false, false, true), speech)
     }
 
     @Test fun finitePcmDoesNotLoseASampleAndContinuesAfterEof() {

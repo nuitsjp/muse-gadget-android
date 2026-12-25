@@ -1,6 +1,7 @@
 package jp.nuits.muse.rtc
 
 import jp.nuits.muse.protocol.MicInput
+import jp.nuits.muse.protocol.SpeechActivity
 import jp.nuits.muse.protocol.RealtimeVoiceCall
 import jp.nuits.muse.protocol.VoicePcmSource
 import jp.nuits.muse.protocol.monotonicMs
@@ -19,6 +20,7 @@ internal class VideoInput(threshold: Int) {
         level: (Int, Boolean) -> Unit,
         send: (ByteArray) -> Unit,
     ): Nothing {
+        val activity = SpeechActivity()
         val upsampler = Pcm24To48Upsampler()
         val silence = ByteArray(MuseOpusEncoder.FRAME_BYTES)
         val pending = ByteArray(silence.size)
@@ -40,12 +42,16 @@ internal class VideoInput(threshold: Int) {
 
         suspend fun emit() {
             if (realtime && gated()) {
+                activity.reset()
                 pace(silence)
                 return
             }
-            while (!realtime && gated()) pace(silence)
+            while (!realtime && gated()) {
+                activity.reset()
+                pace(silence)
+            }
             val frame = mic.prepare(pending.copyOf(), eof = false, now = monotonicMs())
-            level(frame.rms, frame.active)
+            level(frame.rms, activity.update(frame.rms, filled / 4)) // 48 kHz PCM16 to 24 kHz samples
             pace(frame.pcm)
         }
 

@@ -761,12 +761,10 @@ class LinkSession(
     private val onUnpaired: () -> Unit = {},
 ) {
     companion object {
-        private val nextSessionSeq = java.util.concurrent.atomic.AtomicLong(0L)
         private const val MAX_INLINE_REQUEST_BYTES = 64 * 1024
         private const val REQUEST_CHUNK_BYTES = 16 * 1024
     }
 
-    internal val sessionSeq: Long = nextSessionSeq.incrementAndGet()
     val isRegistered get() = registered.isCompleted && !registered.isCancelled && isReadyAndOpen
     private val started = AtomicBoolean()
     private val sendMutex = Mutex()
