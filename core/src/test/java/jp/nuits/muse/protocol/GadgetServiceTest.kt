@@ -182,4 +182,48 @@ class GadgetServiceTest {
         delays.reset()
         assertEquals(2000L, delays.take())
     }
+
+    @Test fun rejectedPairingPersistsAcrossRestartsAndBlocksReconnect() = runTest {
+        val dir = temp.newFolder()
+        val store = GadgetStateStore(dir)
+        store.saveNewPairing(pairing)
+        store.markRejected(pairing)
+
+        // Simulate restart with rejected.json still present alongside pairing.json
+        val reopened = GadgetStateStore(dir)
+        assertEquals(SavedPairingState.REJECTED, reopened.pairingState().state)
+        assertNull(reopened.loadPairing())
+        assertFalse(reopened.pairingMatchesOwner(pairing.pairingId))
+        assertEquals(CheckStatus.FAIL, reopened.checkCredentials().first().status)
+        // Plain pairing (force = false) is permitted when rejected
+        reopened.preparePairing(force = false)
+
+        // Service cleans up rejected pairing instead of connecting with it
+        var lookups = 0
+        val service = GadgetService(reopened, device, onEvent = events::add)
+        service.io = object : Fake(testScheduler) {
+            override suspend fun lookup(pairing: SavedPairing): Pair<List<MuseVmEntry>, Int?> {
+                lookups++
+                return super.lookup(pairing)
+            }
+        }
+        val job = launch { service.run() }
+        runCurrent()
+        assertEquals(0, lookups)
+        assertEquals(SavedPairingState.GONE, reopened.pairingState().state)
+        assertFalse(dir.resolve("rejected.json").exists())
+        service.stop()
+        job.join()
+
+        // Unreadable rejected.json yields UNCLEAR and is cleared on saveNewPairing
+        reopened.saveNewPairing(pairing)
+        dir.resolve("rejected.json").writeText("{bad json")
+        assertEquals(SavedPairingState.UNCLEAR, reopened.pairingState().state)
+        assertNull(reopened.loadPairing())
+        assertThrows(AlreadyPairedException::class.java) { reopened.preparePairing(force = false) }
+        val next = pairing.copy(pairingId = "fresh-owner")
+        reopened.saveNewPairing(next)
+        assertEquals(SavedPairingState.VALID, reopened.pairingState().state)
+        assertEquals(next, reopened.loadPairing())
+    }
 }

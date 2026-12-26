@@ -53,9 +53,12 @@ data class DeviceCheck(val name: String, val status: CheckStatus, val detail: St
 
 /** Only local checks. No pairing, permission dialog, account request or device ID in the results. */
 fun GadgetStateStore.checkCredentials(): List<DeviceCheck> {
-    val current = loadPairing()
+    val st = pairingState()
+    val current = if (st.state == SavedPairingState.VALID) st.pairing else null
     val pairing = when {
         current != null -> DeviceCheck("Pairing", CheckStatus.OK, "Stored device tokens have the required structure")
+        st.state == SavedPairingState.REJECTED -> DeviceCheck("Pairing", CheckStatus.FAIL, "The Muse removed this device. Pair again")
+        st.state == SavedPairingState.UNCLEAR -> DeviceCheck("Pairing", CheckStatus.FAIL, "Cannot read saved pairing or removal mark")
         heldPairing() != null -> DeviceCheck("Pairing", CheckStatus.FAIL, "Interrupted rotation was refused. Pair again")
         else -> DeviceCheck("Pairing", CheckStatus.FAIL, "No valid saved pairing")
     }

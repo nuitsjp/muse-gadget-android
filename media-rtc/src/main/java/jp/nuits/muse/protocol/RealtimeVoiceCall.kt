@@ -24,27 +24,8 @@ sealed class VoiceCallEvent {
     data object InputSuppressed : VoiceCallEvent()
 }
 
-interface VoicePcmSource {
-    /** Reads the next 24 kHz mono PCM16LE frame (up to 1920 bytes = 960 samples). Null = EOF. */
-    suspend fun nextFrame(): ByteArray?
-    /** Live capture drops gated input. A finite source waits while the gate is closed. */
-    val realtime: Boolean get() = false
-    /** Non-null only after local activation. Its pre-roll never counts as post-wake speech. */
-    val wakePreRollBytes: Int? get() = null
-    /** Queued pre-roll / startup backlog bytes, or null if live unqueued capture. */
-    fun backlogBytes(): Int? = null
-}
-
-interface VoicePcmSink {
-    /** Maximum bytes the hardware/playback queue holds. */
-    val queueCapacityBytes: Int
-    /** Currently queued unplayed bytes. */
-    val queuedBytes: Int
-    /** Enqueues 24 kHz mono PCM16LE bytes and returns total bytes currently queued. */
-    fun writePcm(pcm: ByteArray): Int
-    /** Immediately stops and discards queued audio, returning discarded byte count. */
-    fun flushPcm(): Int
-}
+internal fun safeDeviceLatencyMs(read: () -> Long): Long =
+    runCatching(read).getOrDefault(0L).coerceIn(0L, RealtimeVoiceCall.MAX_DEVICE_LATENCY_MS)
 
 class ReplyGate {
     companion object {
@@ -248,7 +229,7 @@ class RealtimeVoiceCall(
     private val timezone: String? = null,
     onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
     private val onEvent: (VoiceCallEvent) -> Unit = {},
-) {
+) : RealtimeCall {
     init {
         require(device == null || device.matches(Regex("[a-z0-9-]{1,31}"))) { "Invalid device" }
         require(timezone == null || timezone.matches(Regex("[A-Za-z0-9_+/-]{1,63}"))) { "Invalid timezone" }
@@ -263,6 +244,7 @@ class RealtimeVoiceCall(
         const val MAX_AUDIO_BYTES = SAMPLE_RATE * 2 * 4
         const val MAX_PLAYBACK_BYTES = SAMPLE_RATE * 2 * 5
         const val SETTLE_MS = 200L
+        const val MAX_DEVICE_LATENCY_MS = 2_000L
 
         fun pcmRms(pcm: ByteArray): Int {
             if (pcm.size < 2) return 0
@@ -315,7 +297,7 @@ class RealtimeVoiceCall(
     @Volatile private var ended = false
 
     val callId get() = admission.id
-    val admissionSent get() = admission.sent
+    override val admissionSent get() = admission.sent
     val threadId get() = admission.threadId
     val sessionId get() = admission.sessionId
     val endCallAcknowledged get() = admission.acknowledged
@@ -329,11 +311,11 @@ class RealtimeVoiceCall(
     var reason: String? = null
         private set
 
-    fun requestHangup(reason: String = "user_hangup") {
+    override fun requestHangup(reason: String) {
         stop.complete(reason)
     }
 
-    suspend fun bargeIn() {
+    override suspend fun bargeIn() {
         if (!::playback.isInitialized) return
         val response: String?
         val failure: Throwable?
@@ -354,7 +336,7 @@ class RealtimeVoiceCall(
         }
     }
 
-    suspend fun run(source: VoicePcmSource, sink: VoicePcmSink, realtimeInput: Boolean = source.realtime): String {
+    override suspend fun run(source: VoicePcmSource, sink: VoicePcmSink, realtimeInput: Boolean): String {
         var workers: Job? = null
         return admission.runOnce(release = {
             ended = true
@@ -365,7 +347,7 @@ class RealtimeVoiceCall(
         }) {
             val started = monotonicMs()
             source.wakePreRollBytes?.let(mic::armWake)
-            playback = VoicePlayback(sink, halfDuplex, onEvent)
+            playback = VoicePlayback(sink, halfDuplex, onEvent, inputLatency = { source.inputLatencyMs })
             if (stop.isCompleted) return@runOnce stop.await()
             // A suspended capture finalizer cannot delay explicit end-call past the join bound.
             val owner = SupervisorJob()
@@ -484,7 +466,7 @@ class RealtimeVoiceCall(
     private suspend fun input(source: VoicePcmSource, realtime: Boolean): Nothing {
         ready.await()
         val live = realtime && source.backlogBytes() == null
-        val activity = SpeechActivity(FRAME_MS)
+        val activity = SpeechActivity()
         var next = monotonicMs()
         var position = 0L
         var eof = false
@@ -510,7 +492,7 @@ class RealtimeVoiceCall(
                 if (frame.active) playback.active()
                 onEvent(VoiceCallEvent.AudioLevel(frame.rms, playback.speaking))
             }
-            if (activity.update(frame.rms)) silenceTimer?.speech()
+            if (activity.update(frame.rms, bytes.size / 2)) silenceTimer?.speech()
             if (eof || !live) delay(next - monotonicMs())
             yield()
             if (ended || synchronized(playback) { epoch != playback.epoch || playback.gated }) continue

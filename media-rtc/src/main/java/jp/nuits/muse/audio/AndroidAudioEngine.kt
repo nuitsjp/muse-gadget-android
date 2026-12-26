@@ -43,19 +43,27 @@ private const val FRAME = RealtimeVoiceCall.FRAME_BYTES
 private const val QUEUE = FRAME * 8
 
 /** Counts are always in 24 kHz PCM bytes, including when using a 48 kHz device. */
-class AndroidPcm24kTrack(private val deviceRate: Int = 24000) : VoicePcmSink, java.io.Closeable {
-    init { require(deviceRate == 24000 || deviceRate == 48000) }
+class AndroidPcm24kTrack(
+    private val deviceRate: Int = 24000,
+    queueFrames: Int = 8,
+    override val outputLatencyMs: Long = 0L,
+) : VoicePcmSink, java.io.Closeable {
+    init {
+        require(deviceRate == 24000 || deviceRate == 48000)
+        require(queueFrames in 8..125)
+        require(outputLatencyMs in 0L..RealtimeVoiceCall.MAX_DEVICE_LATENCY_MS)
+    }
     private val ratio = deviceRate / 24000
     private var upsampler = Pcm24To48Upsampler()
     private var released = false
-    override val queueCapacityBytes = QUEUE
+    override val queueCapacityBytes = FRAME * queueFrames
     private val minBuf = AudioTrack.getMinBufferSize(deviceRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
     private val track = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
             .setSampleRate(deviceRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
-        .setBufferSizeInBytes(maxOf(minBuf, QUEUE * ratio))
+        .setBufferSizeInBytes(maxOf(minBuf, queueCapacityBytes * ratio))
         .setTransferMode(AudioTrack.MODE_STREAM)
         .build()
         .apply {
@@ -71,13 +79,13 @@ class AndroidPcm24kTrack(private val deviceRate: Int = 24000) : VoicePcmSink, ja
             val head = track.playbackHeadPosition.toLong() and 0xffffffffL
             if (head < lastHead) headWrap += 0x100000000L
             lastHead = head
-            return ((written - headWrap - head).coerceAtLeast(0) * 2 / ratio).coerceAtMost(QUEUE.toLong()).toInt()
+            return ((written - headWrap - head).coerceAtLeast(0) * 2 / ratio).coerceAtMost(queueCapacityBytes.toLong()).toInt()
         }
 
     @Synchronized
     override fun writePcm(pcm: ByteArray): Int {
         require(pcm.size in 2..FRAME && pcm.size % 2 == 0)
-        if (queuedBytes + pcm.size > QUEUE) throw IOException("Audio playback queue full")
+        if (queuedBytes + pcm.size > queueCapacityBytes) throw IOException("Audio playback queue full")
         val bytes = if (ratio == 2) upsampler.feed(pcm) else pcm
         val count = track.write(bytes, 0, bytes.size, AudioTrack.WRITE_NON_BLOCKING)
         if (count > 0) written += count / 2
@@ -114,8 +122,14 @@ class AndroidPcm24kTrack(private val deviceRate: Int = 24000) : VoicePcmSink, ja
 }
 
 /** Start capture on the first read, so VM lookup and admission cannot queue pre-call audio. */
-class AndroidMic24kCapture(deviceRate: Int = 24000) : VoicePcmSource, java.io.Closeable {
-    init { require(deviceRate == 24000 || deviceRate == 48000) }
+class AndroidMic24kCapture(
+    deviceRate: Int = 24000,
+    override val inputLatencyMs: Long = 0L,
+) : VoicePcmSource, java.io.Closeable {
+    init {
+        require(deviceRate == 24000 || deviceRate == 48000)
+        require(inputLatencyMs in 0L..RealtimeVoiceCall.MAX_DEVICE_LATENCY_MS)
+    }
     override val realtime = true
     private val ratio = deviceRate / 24000
     private val decimator = if (ratio == 2) Pcm48To24Downsampler() else null

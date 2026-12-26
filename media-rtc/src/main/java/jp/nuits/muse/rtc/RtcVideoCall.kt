@@ -1,14 +1,15 @@
 package jp.nuits.muse.rtc
 
 import jp.nuits.muse.protocol.monotonicMs
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.asExecutor
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -19,10 +20,12 @@ import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.FutureTask
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
@@ -73,6 +76,7 @@ class RtcMediaSession(
     private val onVideoUnit: (ByteArray, Pair<Int, Int>?) -> Unit,
     private val udp: Boolean = true,
     private val tcp: Boolean = true,
+    internal val resolveHost: (String) -> Array<InetAddress> = InetAddress::getAllByName,
 ) {
     companion object {
         const val OPUS_PT = 111
@@ -118,7 +122,7 @@ class RtcMediaSession(
 
     @Volatile
     private var selected: MediaPath? = null
-    private val connected = CompletableDeferred<String>()
+    private val connected = CompletableDeferred<Unit>()
     private val closed = AtomicBoolean(false)
     val lost = CompletableDeferred<Unit>()
     val stats = MediaStats()
@@ -139,22 +143,51 @@ class RtcMediaSession(
     val lastConsentMs = AtomicLong(monotonicMs())
     val transportName get() = stats.transport
 
+    // A native resolver may keep blocking after interruption. Never join it on the call's deadline.
+    private suspend fun resolve(): Array<InetAddress> = suspendCancellableCoroutine { continuation ->
+        val lookup = FutureTask { continuation.resumeWith(runCatching { resolveHost(host) }) }
+        continuation.invokeOnCancellation { lookup.cancel(true) }
+        Dispatchers.IO.asExecutor().execute(lookup)
+    }
+
+    private suspend fun startPaths(scope: CoroutineScope) {
+        val seen = mutableSetOf<InetAddress>()
+        fun start(addr: InetAddress) {
+            if (closed.get() || selected != null || !seen.add(addr)) return
+            if (udp) workerJobs.add(scope.launch(Dispatchers.IO) { openUdp(addr) })
+            if (tcp) workerJobs.add(scope.launch(Dispatchers.IO) { openTcp(addr) })
+        }
+
+        // Start ICE on JOIN addresses immediately. DNS may add more paths until one wins.
+        for (address in listOf(answer.ipv4, answer.ipv6)) {
+            if (address.isEmpty()) continue
+            try {
+                start(InetAddress.getByName(address))
+            } catch (_: UnknownHostException) {
+                // Ignore a malformed advertised address.
+            }
+        }
+        if (host.isNotEmpty()) {
+            try {
+                resolve().forEach(::start)
+            } catch (e: UnknownHostException) {
+                if (seen.isEmpty()) throw e
+            }
+        }
+        if (seen.isEmpty()) throw IOException("No media addresses available")
+    }
+
     suspend fun connect(scope: CoroutineScope, timeoutMs: Long = 10_000L): String {
         check(!closed.get() && workerJobs.isEmpty()) { "Connect a media session only once" }
         require(udp || tcp) { "Enable at least one media transport" }
-        // Do not retain the caller in a blocking DNS lookup during cancellation.
-        workerJobs.add(scope.launch(Dispatchers.IO) {
-            val candidates = LinkedHashSet<InetAddress>()
-            for (address in listOf(answer.ipv4, answer.ipv6, host)) {
-                if (address.isEmpty()) continue
-                runCatching { InetAddress.getAllByName(address) }.getOrNull()?.let { candidates.addAll(it) }
+        val discovery = scope.launch(Dispatchers.IO) {
+            try {
+                startPaths(scope)
+            } catch (e: Exception) {
+                connected.completeExceptionally(e)
             }
-            for (addr in candidates) {
-                if (!isActive || closed.get()) break
-                if (udp) workerJobs.add(scope.launch(Dispatchers.IO) { openUdp(addr) })
-                if (tcp) workerJobs.add(scope.launch(Dispatchers.IO) { openTcp(addr) })
-            }
-        })
+        }
+        workerJobs.add(discovery)
 
         val checkJob = scope.launch(Dispatchers.IO) {
             while (isActive && !closed.get() && selected == null) {
@@ -165,17 +198,13 @@ class RtcMediaSession(
             }
         }
 
-        val winnerKind = try {
+        try {
             withTimeout(timeoutMs) { connected.await() }
-        } catch (e: CancellationException) {
-            checkJob.cancel()
+        } catch (e: Exception) {
             close()
             throw e
-        } catch (e: Exception) {
-            checkJob.cancel()
-            close()
-            throw IOException("ICE connectivity to media edge failed: ${e.message}")
         } finally {
+            discovery.cancel()
             checkJob.cancel()
         }
 
@@ -184,16 +213,18 @@ class RtcMediaSession(
         for (p in paths) {
             if (p !== winner) p.close()
         }
-        if (winner != null) {
-            stats.transport = winner.kind
-            val now = monotonicMs()
-            lastMediaMs.set(now)
-            lastConsentMs.set(now)
-            sendCheck(winner, nominate = true)
-            workerJobs.add(scope.launch(Dispatchers.IO) { consentLoop() })
-            requestKeyframe()
+        if (winner == null || closed.get() || lost.isCompleted) {
+            close()
+            throw IOException("Media connection lost during ICE setup")
         }
-        return winnerKind
+        stats.transport = winner.kind
+        val now = monotonicMs()
+        lastMediaMs.set(now)
+        lastConsentMs.set(now)
+        sendCheck(winner, nominate = true)
+        workerJobs.add(scope.launch(Dispatchers.IO) { consentLoop() })
+        requestKeyframe()
+        return winner.kind
     }
 
     private fun openUdp(addr: InetAddress) {
@@ -355,7 +386,7 @@ class RtcMediaSession(
                     synchronized(this) {
                         if (!closed.get() && selected == null) {
                             selected = path
-                            connected.complete(path.kind)
+                            connected.complete(Unit)
                         }
                     }
                 }

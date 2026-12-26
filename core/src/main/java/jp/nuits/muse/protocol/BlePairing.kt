@@ -136,11 +136,11 @@ object PairingV5 {
     const val DIRECTION_FROM_DEVICE = 1
 
     private const val P256_POINT_BYTES = 65
-    private const val NONCE_BYTES = 16
+    internal const val NONCE_BYTES = 16
     private const val SESSION_ID_BYTES = 16
     private const val TAG_BYTES = 16
     private const val MAX_B64_CHARS = 4096
-    private const val MAX_CIPHERTEXT_B64_CHARS = 16384
+    internal const val MAX_CIPHERTEXT_B64_CHARS = 16384
     private val B64URL_RE = Regex("^[A-Za-z0-9_-]+$")
     private val DECIMAL_RE = Regex("^[0-9]+$")
     private val p256 = AlgorithmParameters.getInstance("EC").apply {
@@ -414,7 +414,7 @@ class PairingSession(
             try {
                 mobilePub = PairingV5.b64UrlDecode(message.opt("mobile_pub") as? String)
                 mobileNonce = PairingV5.b64UrlDecode(message.opt("mobile_nonce") as? String)
-                if (mobilePub.size != 65 || mobilePub[0] != 0x04.toByte() || mobileNonce.size != 16) {
+                if (mobilePub.size != 65 || mobilePub[0] != 0x04.toByte() || mobileNonce.size != PairingV5.NONCE_BYTES) {
                     throw IllegalArgumentException("Invalid hello key material")
                 }
                 PairingV5.decodeUncompressedP256PublicKey(mobilePub)
@@ -425,7 +425,7 @@ class PairingSession(
 
             val deviceKp = keyGenerator()
             val devicePub = PairingV5.encodeUncompressedP256PublicKey(deviceKp.public)
-            val deviceNonce = randomBytes(16)
+            val deviceNonce = randomBytes(PairingV5.NONCE_BYTES)
             val transcript = PairingV5.buildTranscript(
                 community = true,
                 authEpoch = 0,
@@ -485,7 +485,7 @@ class PairingSession(
             if (counter != rxCounter) {
                 throw IllegalArgumentException("Unexpected counter")
             }
-            val ct = PairingV5.b64UrlDecode(envelope.opt("ciphertext") as? String, 16384)
+            val ct = PairingV5.b64UrlDecode(envelope.opt("ciphertext") as? String, PairingV5.MAX_CIPHERTEXT_B64_CHARS)
             val tag = PairingV5.b64UrlDecode(envelope.opt("tag") as? String)
             plaintext = PairingV5.aesGcmDecrypt(
                 rxKey!!,

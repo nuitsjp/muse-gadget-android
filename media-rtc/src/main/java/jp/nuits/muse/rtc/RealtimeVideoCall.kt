@@ -30,7 +30,7 @@ class RealtimeVideoCall(
     private val silenceTimer: CallSilenceTimer? = null,
     onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
     private val onEvent: (VideoCallEvent) -> Unit = {},
-) {
+) : RealtimeCall {
     private val admission = CallAdmission(session, threadId, cleanupTimeoutSec, onRemoteCleanupFailed)
     private val microphone = VideoInput(micThreshold)
     private val idleMs = timeoutMs(idleTimeoutSec)
@@ -38,7 +38,7 @@ class RealtimeVideoCall(
     private val readyMs = timeoutMs(readyTimeoutSec)
     private val mediaMs = timeoutMs(mediaTimeoutSec)
     val callId get() = admission.id
-    val admissionSent get() = admission.sent
+    override val admissionSent get() = admission.sent
     val endCallAcknowledged get() = admission.acknowledged
     val cleanupError get() = admission.cleanupError
     val cleanupCancelled get() = admission.cleanupCancelled
@@ -73,7 +73,7 @@ class RealtimeVideoCall(
     @Volatile
     private var videoStarted = false
 
-    fun requestHangup(reason: String = "user_hangup") {
+    override fun requestHangup(reason: String) {
         hangupRequested.complete(reason)
     }
 
@@ -81,7 +81,7 @@ class RealtimeVideoCall(
         media?.requestKeyframe()
     }
 
-    fun bargeIn() {
+    override suspend fun bargeIn() {
         synchronized(playbackLock) {
             playbackQueue.clear()
             playbackBytes = 0
@@ -116,7 +116,7 @@ class RealtimeVideoCall(
         return json.optJSONObject("result") ?: throw IOException("Missing $what result")
     }
 
-    suspend fun run(source: VoicePcmSource, sink: VoicePcmSink, realtimeInput: Boolean = source.realtime): String {
+    override suspend fun run(source: VoicePcmSource, sink: VoicePcmSink, realtimeInput: Boolean): String {
         var workers: Job? = null
         return admission.runOnce(release = {
             endedMs = monotonicMs()
@@ -147,7 +147,7 @@ class RealtimeVideoCall(
                 onEvent(VideoCallEvent.Connected(rtc.transportName))
                 val input = scope.async {
                     microphone.pump(source, realtimeInput,
-                        gated = { halfDuplex && monotonicMs() < playingUntilMs + 300 },
+                        gated = { halfDuplex && monotonicMs() < playingUntilMs + 300 + safeDeviceLatencyMs { source.inputLatencyMs } },
                         level = { rms, speech ->
                             if (speech) {
                                 activityMs = monotonicMs()
@@ -310,15 +310,21 @@ class RealtimeVideoCall(
             }
             val (pcm, audible) = item
             val duration = pcm.size * 1000L / (RealtimeVoiceCall.SAMPLE_RATE * 2)
+            var reportedQueued: Int? = null
             try {
-                sink.writePcm(pcm)
+                val writtenQueued = sink.writePcm(pcm)
+                if (sink.queueCapacityBytes > 0) reportedQueued = writtenQueued
             } catch (e: IOException) {
                 if (!live) throw e
                 playbackError = e
             }
             val now = monotonicMs()
+            val heldMs = if (reportedQueued != null) {
+                reportedQueued.coerceAtLeast(0).toLong() * 1000L / (RealtimeVoiceCall.SAMPLE_RATE * 2)
+            } else duration
             if (audible) {
-                playingUntilMs = now + duration + RealtimeVoiceCall.SETTLE_MS
+                val outLatency = safeDeviceLatencyMs { sink.outputLatencyMs }
+                playingUntilMs = maxOf(playingUntilMs, now + heldMs + outLatency + RealtimeVoiceCall.SETTLE_MS)
                 activityMs = now
             }
             val active = now < playingUntilMs

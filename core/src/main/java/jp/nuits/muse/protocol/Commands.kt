@@ -109,15 +109,19 @@ internal class CommandDispatcher(
 
     init {
         require(commands.distinctBy { it.name }.size == commands.size) { "duplicate command" }
-        require(ControlFraming.encodeMessage(registration).size <= MAX_CONTROL_BYTES) { "device metadata too large" }
+        var size = ControlFraming.encodedSize(registration)
+        require(size <= MAX_CONTROL_BYTES) { "device metadata too large" }
         val specs = registration.getJSONObject("params").getJSONObject("commands_v2")
         val skipped = mutableSetOf<String>()
         for (command in commands) {
-            specs.put(command.name, command.spec())
-            if (ControlFraming.encodeMessage(registration).size > MAX_CONTROL_BYTES) {
-                specs.remove(command.name)
+            val spec = command.spec()
+            // commands_v2 already contains device.health. Add a comma, quoted ASCII name and colon.
+            val added = command.name.length + 4 + spec.toString().encodeToByteArray().size
+            if (size + added > MAX_CONTROL_BYTES) {
                 skipped.add(command.name)
             } else {
+                size += added
+                specs.put(command.name, spec)
                 accepted[command.name] = command
             }
         }
@@ -163,9 +167,9 @@ internal class CommandDispatcher(
         if (!owned()) return null
         // Measure the actual wire JSON, including escapes and UTF-8 expansion.
         val reply = envelope(result)
-        val size = runCatching { ControlFraming.encodeMessage(reply).size }.getOrNull()
+        val size = runCatching { ControlFraming.encodedSize(reply) }.getOrNull()
         if (size != null && size <= 96 * 1024) return reply
         val error = envelope(failure("failed", "command output too large or invalid"))
-        return error.takeIf { ControlFraming.encodeMessage(it).size <= MAX_CONTROL_BYTES }
+        return error.takeIf { ControlFraming.encodedSize(it) <= MAX_CONTROL_BYTES }
     }
 }

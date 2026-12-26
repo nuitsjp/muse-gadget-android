@@ -19,18 +19,15 @@ import jp.nuits.muse.rtc.RtcStun
 import jp.nuits.muse.rtc.RtpCodec
 import jp.nuits.muse.rtc.SrtpException
 import jp.nuits.muse.rtc.SrtpSession
+import jp.nuits.muse.rtc.bindingSuccess
 import jp.nuits.muse.wakeword.PreRollFrameBuffer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.file.Files
 import java.security.MessageDigest
-import javax.crypto.Mac
-import javax.crypto.spec.SecretKeySpec
 
 class ProtocolConformanceTest {
 
@@ -350,16 +347,7 @@ class ProtocolConformanceTest {
         val (req, txid) = RtcStun.bindingRequest("${offer.serverUfrag}:${offer.clientUfrag}", pwd, 0x6EFFFF00, 12345L, nominate = true)
         assertTrue(RtcStun.isStun(req))
 
-        val respHdr = ByteBuffer.allocate(20).order(ByteOrder.BIG_ENDIAN)
-            .putShort(RtcStun.BINDING_SUCCESS.toShort())
-            .putShort(24)
-            .putInt(RtcStun.MAGIC)
-            .put(txid)
-            .array()
-        val mac = Mac.getInstance("HmacSHA1").apply {
-            init(SecretKeySpec(pwd.toByteArray(Charsets.UTF_8), "HmacSHA1"))
-        }.doFinal(respHdr)
-        val resp = respHdr + byteArrayOf(0x00, 0x08, 0x00, 0x14) + mac
+        val resp = bindingSuccess(txid, pwd)
         assertTrue(RtcStun.parseResponse(resp, txid, pwd))
         assertFalse(RtcStun.parseResponse(resp, txid, "wrong-password"))
 

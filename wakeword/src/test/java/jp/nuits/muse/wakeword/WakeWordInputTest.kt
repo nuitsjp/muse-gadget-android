@@ -74,6 +74,27 @@ class WakeWordInputTest {
         assertEquals(5, detector.resets)
     }
 
+    @Test fun disablingListeningCancelsTheWakeCallAndStopsCapture() = runBlocking {
+        val detector = Detector()
+        val started = CompletableDeferred<Unit>()
+        var captureStopped = false
+        var callStopped = false
+        val listener = launch {
+            detector.listenForCalls({
+                if (detector.count == 0) ByteArray(2)
+                else try { awaitCancellation() } finally { captureStopped = true }
+            }, realtime = true) {
+                started.complete(Unit)
+                try { awaitCancellation() } finally { callStopped = true }
+            }
+        }
+        withTimeout(2000) { started.await() }
+        listener.cancelAndJoin()
+        assertTrue(captureStopped)
+        assertTrue(callStopped)
+        assertEquals(1, detector.resets)
+    }
+
     @Test fun detectorFailureDuringAdmissionNeverStartsCall() = runBlocking {
         val broken = object : WakeDetector {
             override fun reset() {}

@@ -36,6 +36,19 @@ class CommandsTest {
         ), events)
     }
 
+    @Test fun registrationBudgetMatchesEncodedUtf8Exactly() {
+        fun registration(extra: Int): CommandDispatcher {
+            val first = Command("chat.one", "日本語\n\"🎧") { it }
+            val second = Command("chat.two", "a" + "b".repeat(extra)) { it }
+            return CommandDispatcher(device, listOf(first, second), "id")
+        }
+        val free = MAX_CONTROL_BYTES - ControlFraming.encodeMessage(registration(0).registration).size
+        val exact = registration(free)
+        assertTrue(exact.omitted.isEmpty())
+        assertEquals(MAX_CONTROL_BYTES, ControlFraming.encodeMessage(exact.registration).size)
+        assertEquals(setOf("chat.two"), registration(free + 1).omitted)
+    }
+
     @Test fun rejectsInvalidContracts() {
         for (name in listOf("system.run", "file.read", "device.guide", "link.result", "x", "a..b",
             "a.b-", "a.B", "1.a", "a." + "a".repeat(63))) {

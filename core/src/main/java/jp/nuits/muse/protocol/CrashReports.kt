@@ -14,6 +14,7 @@ class CrashReports internal constructor(private val store: GadgetStateStore) {
     private val sending = Mutex()
     private var boot: String? = null
     private var run: String? = null
+    @Volatile private var lastSentId: String? = null
 
     private fun record(state: JSONObject, reason: String, error: Exception? = null, uptime: Long? = null) {
         val count = state.optInt("count", 0) + 1
@@ -94,18 +95,27 @@ class CrashReports internal constructor(private val store: GadgetStateStore) {
         }
     }
 
-    internal fun clear() { file.delete() }
+    internal fun clear() {
+        lastSentId = null
+        file.delete()
+    }
 
-    internal suspend fun sendPending(send: suspend (JSONObject) -> Unit) = sending.withLock {
+    internal suspend fun sendPending(send: suspend (JSONObject) -> Unit): Unit = sending.withLock {
         val state = synchronized(store.lock) { store.readJson(file) } ?: return@withLock
+        val id = state.optString("id")
+        if (id.isNotEmpty() && id == lastSentId) return@withLock
         val report = state.optJSONObject("pending") ?: return@withLock
         send(JSONObject().put("method", "link.error_report").put("report", report))
+        if (id.isNotEmpty()) lastSentId = id
         synchronized(store.lock) {
-            val current = store.readJson(file)
-            if (current != null && current.optString("id") == state.optString("id")) {
-                current.remove("pending")
-                store.writeAtomic(file, current.toString())
+            runCatching {
+                val current = store.readJson(file)
+                if (current != null && current.optString("id") == id) {
+                    current.remove("pending")
+                    store.writeAtomic(file, current.toString())
+                }
             }
+            Unit
         }
     }
 }

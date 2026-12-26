@@ -116,6 +116,26 @@ class VoicePlaybackTest {
         assertFalse(manual.noSpeech)
     }
 
+    @Test fun discardedSpeechDoesNotOpenOrExtendTheMicTail() {
+        val input = MicInput(500, true)
+        val soft = ByteArray(1920) { if (it % 2 == 0) 1 else 0 }
+        input.prepare(sound, false, now) // Discarded while waiting for the send lock.
+        assertArrayEquals(quiet, input.prepare(soft, false, now + 40).pcm)
+        input.sent(input.prepare(sound, false, now + 80))
+        input.prepare(sound, false, now + 440)
+        assertArrayEquals(soft, input.prepare(soft, false, now + 480).pcm)
+        assertArrayEquals(quiet, input.prepare(soft, false, now + 481).pcm)
+        assertEquals(960L, input.stats!!.sentSamples)
+    }
+
+    @Test fun micThresholdIsCheckedBeforeCapture() {
+        for (threshold in listOf(-1, 32768)) {
+            assertThrows(IllegalArgumentException::class.java) { MicInput(threshold, false) }
+        }
+        assertFalse(MicInput(0, false).prepare(quiet, false, now).muted)
+        assertTrue(MicInput(32767, false).prepare(sound, false, now).muted)
+    }
+
     @Test fun microphoneStatsAndFalseWakeIgnorePrerollAndEof() {
         val input = MicInput(500, true, 0.08, 1920)
         val first = input.prepare(sound, false, now)
@@ -131,5 +151,49 @@ class VoicePlaybackTest {
         assertEquals(960L, input.stats.mutedSamples)
         assertEquals(1L, input.stats.belowThresholdFrames)
         assertEquals(0.5, input.stats.mutedFraction, 0.0)
+    }
+
+    @Test fun deviceOutputAndInputLatencyExtendHalfDuplexGateFlushAndDrain() = kotlinx.coroutines.runBlocking {
+        var t = 1000L
+        val latSink = object : VoicePcmSink {
+            override val queueCapacityBytes = 3840
+            override var queuedBytes = 0
+            override var outputLatencyMs = 300L
+            override fun writePcm(pcm: ByteArray): Int {
+                queuedBytes += pcm.size
+                return queuedBytes
+            }
+            override fun flushPcm() = queuedBytes.also { queuedBytes = 0 }
+        }
+        var inLat = 150L
+        val pb = VoicePlayback(latSink, true, {}, inputLatency = { inLat }) { t }
+        pb.audio(provider("p"), sound, true, "r")
+        pb.play()
+        // Frame duration 40ms + outputLatency 300ms + settle 200ms = 540ms; plus inputLatency 150ms = 690ms
+        latSink.queuedBytes = 0
+        t += 40
+        pb.observe()
+        // At t = 1040, finished = 1040 + 300 = 1340, playingUntil = 1540; gated until 1540 + 150 = 1690
+        t = 1689
+        assertTrue(pb.gated)
+        t = 1690
+        assertFalse(pb.gated)
+
+        // flush() preserves outputLatency + settle for hardware-buffered audio
+        pb.audio(provider("p2"), sound, true, "r2")
+        pb.play()
+        pb.flush()
+        // lastMoved = 1690, playingUntil = 1690 + 300 + 200 = 2190, gated until 2190 + 150 = 2340
+        t = 2339
+        assertTrue(pb.gated)
+        t = 2340
+        assertFalse(pb.gated)
+
+        // Clamping at MAX_DEVICE_LATENCY_MS (2000ms) and negative/throwing values
+        latSink.outputLatencyMs = 99_999L
+        inLat = -50L
+        assertEquals(2_000L, safeDeviceLatencyMs { latSink.outputLatencyMs })
+        assertEquals(0L, safeDeviceLatencyMs { inLat })
+        assertEquals(0L, safeDeviceLatencyMs { error("boom") })
     }
 }

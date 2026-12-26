@@ -619,8 +619,12 @@ def verify_turns(kt: KotlinHelper) -> None:
 
 
 def verify_wav(kt):
+    import asyncio
     import io
+    import struct
+    import tempfile
     import wave
+    from musegadget.voice_audio import WavAudio
     for rate, channels, width in ((24000, 1, 2), (16000, 1, 2), (24000, 2, 2), (24000, 1, 1)):
         pcm = bytes(range(251)) * 16
         data = io.BytesIO()
@@ -636,7 +640,33 @@ def verify_wav(kt):
             assert kt.call("wav", {"data": b64e(data.getvalue()[:-1])})["invalid"]
         else:
             assert result["invalid"]
-    print("PASS: WAV 24 kHz, short final frame and invalid formats")
+
+    async def read_frames(source, output):
+        audio = WavAudio(source, output)
+        try:
+            return [frame async for frame in audio.frames()]
+        finally:
+            audio.close()
+
+    # Compare both streamed and declared sizes, including their adjacent 32-bit values.
+    with tempfile.TemporaryDirectory() as directory:
+        source, output = Path(directory) / "input.wav", Path(directory) / "out.wav"
+        fmt = struct.pack("<4sIHHIIHH", b"fmt ", 16, 1, 1, 24000, 48000, 2, 16)
+        prefix = b"RIFF" + struct.pack("<I", 0xFFFFFFFF) + b"WAVE" + fmt + b"JUNK\x01\0\0\0x\0data"
+        for length in (1926, 0xFFFFFFFF, 0x7FFFFFFF, 0xFFFFFFFE, 0x7FFFFFFE):
+            for size in (0, 1920, 1921, 1926):
+                data = prefix + struct.pack("<I", length) + pcm[:size]
+                source.write_bytes(data)
+                actual = kt.call("wav", {"data": b64e(data)})
+                try:
+                    frames = asyncio.run(read_frames(source, output))
+                except ValueError as exc:
+                    assert str(exc) == "truncated input WAV" and actual.get("invalid"), (length, size, exc)
+                else:
+                    assert actual["sizes"] == list(map(len, frames)), (length, size)
+                    with wave.open(io.BytesIO(b64d(actual["output"])), "rb") as wav:
+                        assert wav.readframes(10000) == b"".join(frames)
+    print("PASS: WAV formats and 20 streamed, declared and truncated inputs matched Python")
 
 
 def main() -> None:
