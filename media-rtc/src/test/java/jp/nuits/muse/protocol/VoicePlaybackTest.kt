@@ -116,6 +116,26 @@ class VoicePlaybackTest {
         assertFalse(manual.noSpeech)
     }
 
+    @Test fun discardedSpeechDoesNotOpenOrExtendTheMicTail() {
+        val input = MicInput(500, true)
+        val soft = ByteArray(1920) { if (it % 2 == 0) 1 else 0 }
+        input.prepare(sound, false, now) // Discarded while waiting for the send lock.
+        assertArrayEquals(quiet, input.prepare(soft, false, now + 40).pcm)
+        input.sent(input.prepare(sound, false, now + 80))
+        input.prepare(sound, false, now + 440)
+        assertArrayEquals(soft, input.prepare(soft, false, now + 480).pcm)
+        assertArrayEquals(quiet, input.prepare(soft, false, now + 481).pcm)
+        assertEquals(960L, input.stats!!.sentSamples)
+    }
+
+    @Test fun micThresholdIsCheckedBeforeCapture() {
+        for (threshold in listOf(-1, 32768)) {
+            assertThrows(IllegalArgumentException::class.java) { MicInput(threshold, false) }
+        }
+        assertFalse(MicInput(0, false).prepare(quiet, false, now).muted)
+        assertTrue(MicInput(32767, false).prepare(sound, false, now).muted)
+    }
+
     @Test fun microphoneStatsAndFalseWakeIgnorePrerollAndEof() {
         val input = MicInput(500, true, 0.08, 1920)
         val first = input.prepare(sound, false, now)

@@ -1,9 +1,9 @@
 {
   "repo": "https://github.com/meta/muse-gadget-sdk.git",
   "branch": "main",
-  "baselineCommit": "9d88f0fffa967bd9c766e8de48f7de63585c1a2b",
-  "baselineCommitDate": "2026-12-24T14:12:36-08:00",
-  "baselineSubject": "esp32: wake word: keep Link above the DMA floor on the Watcher (#932)",
+  "baselineCommit": "09963075c537b223af5fca84a35e59fd831d0272",
+  "baselineCommitDate": "2026-12-25T12:28:22-08:00",
+  "baselineSubject": "esp32: Traditional Chinese captions in Noto Sans TC (#952)",
   "scopeRules": [
     {
       "patterns": [

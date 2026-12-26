@@ -58,15 +58,20 @@ FEATURES = [
     ("voice_audio",
      "voice_audio",
      "VoicePcmSource VoicePcmSink AndroidPcm24kTrack WavAudio MicInput checkAudio",
-     "verify_wav microphoneStatsAndFalseWakeIgnorePrerollAndEof impulseMatchesVoiceAudioAcrossOddBoundaries"),
+     "verify_wav wavReadChecksDeclaredLength wavReadUnknownLength wavReadLargeDeclaredLengthIsNotPlaceholder wavReadNonseekableInput "
+     "micThresholdIsCheckedBeforeCapture discardedSpeechDoesNotOpenOrExtendTheMicTail "
+     "microphoneStatsAndFalseWakeIgnorePrerollAndEof impulseMatchesVoiceAudioAcrossOddBoundaries"),
     ("rtc video_call voice_video",
      "rtc_media_dns rtc_rtp rtc_srtp video_call",
      "RealtimeVideoCall RtcMediaSession RtcJoin AndroidH264SurfaceDecoder VideoStream VideoOutputs VideoInput",
-     "rtcJoinAndStunAndH264DepacketizerWork rtpRejectsMalformedExtensionAndPaddingAndStapADropsWholeUnit mediaDnsFallbackUsesAdvertisedAddressesAndFailsWithoutThem exerciseVideo verify_official_video oneBrokenSinkDoesNotStopOthers finitePcmDoesNotLoseASampleAndContinuesAfterEof"),
+     "rtcJoinAndStunAndH264DepacketizerWork rtpRejectsMalformedExtensionAndPaddingAndStapADropsWholeUnit mediaDnsFallbackUsesAdvertisedAddressesAndFailsWithoutThem "
+     "advertisedIceCanWinWhileDnsIsBlocked stalledDnsCannotExtendIceTimeout dnsAndJoinStartOnlyOnePathPerAddress tcpLossDuringIceSetupCannotReturnADeadPath "
+     "exerciseVideo verify_official_video oneBrokenSinkDoesNotStopOthers finitePcmDoesNotLoseASampleAndContinuesAfterEof videoRetainsQuietAudioAfterSentSpeech"),
     ("wakeword wakeword_input wakeword_check",
      "wakeword_catch_up wakeword_check wakeword_cli wakeword_esp32_sync wakeword_input wakeword_setup",
      "WakeWordDetector WakeWordInput PreRollFrameBuffer listenForCalls selfCheck",
-     "finiteAudioPausesAtCapacityAndRetainsTheLastSecondBeforeDetection liveOverflowIsExplicitAndCannotTriggerAnotherCall failedCleanupAndCancellationStopListeningAndNoWakeNeverInvokes"),
+     "finiteAudioPausesAtCapacityAndRetainsTheLastSecondBeforeDetection liveOverflowIsExplicitAndCannotTriggerAnotherCall "
+     "disablingListeningCancelsTheWakeCallAndStopsCapture failedCleanupAndCancellationStopListeningAndNoWakeNeverInvokes"),
     ("",
      "",
      "AvatarSync soundPlayCommand AndroidSoundPlayer",

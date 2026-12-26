@@ -111,6 +111,12 @@ class VideoStreamTest {
         assertArrayEquals(ByteArray(1920), packets.last())
     }
 
+    @Test fun videoRetainsQuietAudioAfterSentSpeech() {
+        val soft = ByteArray(1920) { 1 }
+        val packets = frames(true, 0, 500, ByteArray(1920) { 3 }, soft)
+        assertArrayEquals(soft, packets.last())
+    }
+
     @Test fun liveGateDiscardsInputAndThresholdReplacesQuietFrames() {
         val audio = ByteArray(1920) { 3 }
         val packets = frames(true, 1, 0, audio)
