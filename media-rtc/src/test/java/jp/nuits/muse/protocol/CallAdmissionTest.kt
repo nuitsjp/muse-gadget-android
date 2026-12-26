@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CallAdmissionTest {
+    @Test fun retryDistinguishesRejectionFromMissingConfirmation() {
+        val ack = """{"ok":true,"result":{"ok":true}}""".encodeToByteArray()
+        assertEquals(EndCallResult.ACKNOWLEDGED, endCallResult(200, ack))
+        assertEquals(EndCallResult.REJECTED, endCallResult(400, ack))
+        assertEquals(EndCallResult.UNCONFIRMED, endCallResult(503, ack))
+        assertEquals(EndCallResult.UNCONFIRMED, endCallResult(200, byteArrayOf()))
+    }
+
     @Test fun retryRequiresStrictAcknowledgement() {
         val ack = """{"ok":true,"result":{"ok":true}}"""
         assertTrue(isEndCallAcknowledged(200, ack.encodeToByteArray()))

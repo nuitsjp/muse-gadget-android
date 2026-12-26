@@ -51,9 +51,10 @@ suspend fun talk(store: GadgetStateStore, vmId: String, threadId: String?): Stri
 
 ## 終了と接続の扱い
 
+- 音声通話と映像通話の共通操作は `RealtimeCall` で扱える。`RealtimeVideoCall.bargeIn()` は音声通話と同じ suspend 関数になった。従来の同期呼び出しは通話に紐づくコルーチン内へ移す。映像固有の `requestKeyframe()` は引き続き `RealtimeVideoCall` で呼び出す。
 - 通話インスタンスは1回限り。利用者が終了を選んだら `requestHangup()` を呼ぶ。`run` の戻り値は終了理由。準備失敗や終了未確認は例外になる。外側からキャンセルされたらキャンセルを伝播させる。
 - `admissionSent` は開始要求の送信を試みたことを表す。準備通知を受け取れなかった場合も新しい通話を自動で発信しない。`endCallAcknowledged` と音声の `mediaDrainIncomplete` は別に確認する。処理中の例外に加えて終了も失敗した場合は、元の例外が送出され、`cleanupError` に終了失敗が残る。
-- `onRemoteCleanupFailed` で受け取った終了本文を再送する場合は、同じ所有者と同じ VM にだけ、元のバイト列を変更せずに送る。`isEndCallAcknowledged(status, body)` で応答を確認する。本文や認証情報はログに残さない。
+- `onRemoteCleanupFailed` で受け取った終了本文を再送する場合は、同じ所有者と同じ VM にだけ、元のバイト列を変更せずに送る。`LinkSession.sendEndCall(body, timeoutMs)` の戻り値が `EndCallResult.ACKNOWLEDGED` のときだけ終了が確認できたと判断する。`REJECTED` は HTTP 4xx、`UNCONFIRMED` はそれ以外の確認できない応答を示す。通信失敗やキャンセルは例外として伝わる。本文や認証情報はログに残さない。
 - 登録接続を複数回張るアプリでは `GadgetService` を使うか、`CommandSlots` を接続間で共有する。`device.health` は組み込み。ガイドを出さない場合は `guide = null` として `capabilities` も省略する。障害報告は任意。
 - `streamHttp` では応答順序と上限を検査する。ストリームの HTTP 拒否は `HttpStatusException` の状態コードと制限付き本文を確認する。送信したチャットの成否を区別するには `sendAndWait` を使い、`ChatResult.problem` と `partial` を確認する。
 

@@ -31,6 +31,23 @@ fun isEndCallAcknowledged(status: Int, body: ByteArray): Boolean {
     return ack.opt("ok") == true && ack.optJSONObject("result")?.opt("ok") == true
 }
 
+enum class EndCallResult { ACKNOWLEDGED, REJECTED, UNCONFIRMED }
+
+internal fun endCallResult(status: Int, body: ByteArray): EndCallResult = when {
+    isEndCallAcknowledged(status, body) -> EndCallResult.ACKNOWLEDGED
+    status in 400..499 -> EndCallResult.REJECTED
+    else -> EndCallResult.UNCONFIRMED
+}
+
+/** Resend the original body only on a link to the same owner and VM. */
+suspend fun LinkSession.sendEndCall(body: ByteArray, timeoutMs: Long): EndCallResult {
+    val (status, response) = request(
+        "POST", "/voice/end-call", body, listOf(NoiseHeader("Content-Type", "application/json")),
+        timeoutMs = timeoutMs,
+    )
+    return endCallResult(status, response)
+}
+
 /** One admission, one end request. Its id never comes from a peer. */
 internal class CallAdmission(
     private val session: LinkSession,
@@ -130,11 +147,9 @@ internal class CallAdmission(
             .toString().encodeToByteArray()
         try {
             if (!session.isReadyAndOpen) throw IOException("Call connection no longer owned or open")
-            val (status, bytes) = session.request(
-                "POST", "/voice/end-call", body, listOf(NoiseHeader("Content-Type", "application/json")),
-                timeoutMs = timeout,
-            )
-            if (!isEndCallAcknowledged(status, bytes)) throw IOException("End-call was not acknowledged")
+            if (session.sendEndCall(body, timeout) != EndCallResult.ACKNOWLEDGED) {
+                throw IOException("End-call was not acknowledged")
+            }
             acknowledged = true
         } catch (error: Throwable) {
             if (session.isOwned()) {

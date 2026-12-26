@@ -24,32 +24,6 @@ sealed class VoiceCallEvent {
     data object InputSuppressed : VoiceCallEvent()
 }
 
-interface VoicePcmSource {
-    /** Reads the next 24 kHz mono PCM16LE frame (up to 1920 bytes = 960 samples). Null = EOF. */
-    suspend fun nextFrame(): ByteArray?
-    /** Live capture drops gated input. A finite source waits while the gate is closed. */
-    val realtime: Boolean get() = false
-    /** Non-null only after local activation. Its pre-roll never counts as post-wake speech. */
-    val wakePreRollBytes: Int? get() = null
-    /** Queued pre-roll / startup backlog bytes, or null if live unqueued capture. */
-    fun backlogBytes(): Int? = null
-    /** Capture latency in ms from microphone to nextFrame(); capped at MAX_DEVICE_LATENCY_MS. */
-    val inputLatencyMs: Long get() = 0L
-}
-
-interface VoicePcmSink {
-    /** Maximum bytes the hardware/playback queue holds. */
-    val queueCapacityBytes: Int
-    /** Currently queued unplayed bytes. */
-    val queuedBytes: Int
-    /** Playback latency in ms after queuedBytes stops counting audio; capped at MAX_DEVICE_LATENCY_MS. */
-    val outputLatencyMs: Long get() = 0L
-    /** Enqueues 24 kHz mono PCM16LE bytes and returns total bytes currently queued. */
-    fun writePcm(pcm: ByteArray): Int
-    /** Immediately stops and discards queued audio, returning discarded byte count. */
-    fun flushPcm(): Int
-}
-
 internal fun safeDeviceLatencyMs(read: () -> Long): Long =
     runCatching(read).getOrDefault(0L).coerceIn(0L, RealtimeVoiceCall.MAX_DEVICE_LATENCY_MS)
 
@@ -255,7 +229,7 @@ class RealtimeVoiceCall(
     private val timezone: String? = null,
     onRemoteCleanupFailed: ((callId: String, bodyBytes: ByteArray) -> Unit)? = null,
     private val onEvent: (VoiceCallEvent) -> Unit = {},
-) {
+) : RealtimeCall {
     init {
         require(device == null || device.matches(Regex("[a-z0-9-]{1,31}"))) { "Invalid device" }
         require(timezone == null || timezone.matches(Regex("[A-Za-z0-9_+/-]{1,63}"))) { "Invalid timezone" }
@@ -323,7 +297,7 @@ class RealtimeVoiceCall(
     @Volatile private var ended = false
 
     val callId get() = admission.id
-    val admissionSent get() = admission.sent
+    override val admissionSent get() = admission.sent
     val threadId get() = admission.threadId
     val sessionId get() = admission.sessionId
     val endCallAcknowledged get() = admission.acknowledged
@@ -337,11 +311,11 @@ class RealtimeVoiceCall(
     var reason: String? = null
         private set
 
-    fun requestHangup(reason: String = "user_hangup") {
+    override fun requestHangup(reason: String) {
         stop.complete(reason)
     }
 
-    suspend fun bargeIn() {
+    override suspend fun bargeIn() {
         if (!::playback.isInitialized) return
         val response: String?
         val failure: Throwable?
@@ -362,7 +336,7 @@ class RealtimeVoiceCall(
         }
     }
 
-    suspend fun run(source: VoicePcmSource, sink: VoicePcmSink, realtimeInput: Boolean = source.realtime): String {
+    override suspend fun run(source: VoicePcmSource, sink: VoicePcmSink, realtimeInput: Boolean): String {
         var workers: Job? = null
         return admission.runOnce(release = {
             ended = true
